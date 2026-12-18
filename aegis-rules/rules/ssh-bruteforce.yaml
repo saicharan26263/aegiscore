@@ -1,0 +1,27 @@
+id: "ssh-bruteforce"
+name: "SSH Brute Force Detection"
+description: "Detects repeated failed SSH login attempts from the same source IP"
+category: "authentication"
+severity: "high"
+capacity: 10
+leak_speed: 0.016666666666666666  # 1 per minute
+group_by:
+  - "source_ip"
+filter:
+  type: "and"
+  exprs:
+    - type: "category"
+      value: "authentication"
+    - type: "contains"
+      field: "message"
+      value: "Failed password"
+distinct: null
+stages: null
+actions:
+  - "drop"
+duration: 3600
+enabled: true
+metadata:
+  mitre_technique: "T1110.001"
+  references:
+    - "https://attack.mitre.org/techniques/T1110/001/"

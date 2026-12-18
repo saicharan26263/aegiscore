@@ -1,0 +1,77 @@
+# AegisCore Configuration
+# Copy to /etc/aegiscore/aegiscore.toml
+
+mode = "standalone"  # standalone, sensor, brain, bouncer
+
+[api]
+listen_addr = "127.0.0.1:8080"
+# tls_cert = "/etc/aegiscore/tls/cert.pem"
+# tls_key = "/etc/aegiscore/tls/key.pem"
+# auth_token = "your-secure-token-here"
+cors_origins = ["*"]
+
+[ingestion]
+log_paths = ["/var/log/nginx", "/var/log/apache2", "/var/log/auth.log", "/var/log/syslog"]
+journal_units = ["sshd", "nginx", "docker"]
+fim_paths = [
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/group",
+    "/etc/sudoers",
+    "/etc/ssh/sshd_config",
+    "/root/.ssh/authorized_keys",
+    "/home/*/.ssh/authorized_keys",
+    "/var/www",
+    "/etc/crontab",
+    "/etc/cron.d",
+]
+network_interfaces = []  # Empty = auto-detect
+docker = true
+containerd = true
+
+[ingestion.syslog]
+# udp_addr = "0.0.0.0:514"
+# tcp_addr = "0.0.0.0:6514"
+# tls_cert = "/etc/aegiscore/tls/syslog-cert.pem"
+# tls_key = "/etc/aegiscore/tls/syslog-key.pem"
+
+[detection]
+rules_dir = "/etc/aegiscore/rules"
+parsers_dir = "/etc/aegiscore/parsers"
+enable_anomaly = true
+anomaly_window = 300
+max_buckets = 100000
+bucket_ttl = 3600
+
+[enforcement]
+ebpf_enabled = true
+# ebpf_interface = "eth0"  # Auto-detect if empty
+fallback_order = ["nftables", "iptables"]
+allowlist = ["127.0.0.1/32", "::1/128"]
+
+[enforcement.bouncers]
+# Example: Nginx bouncer
+# nginx = { bouncer_type = "nginx", config = { socket = "/run/nginx/aegiscore.sock" }, enabled = true }
+# Example: Cloudflare bouncer
+# cloudflare = { bouncer_type = "cloudflare", config = { api_token = "xxx", zone_id = "xxx" }, enabled = true }
+
+[p2p]
+# listen_addr = "/ip4/0.0.0.0/tcp/9000"
+# bootstrap_peers = ["/ip4/1.2.3.4/tcp/9000/p2p/12D3KooW..."]
+# enable_mdns = true
+# enable_kad = true
+# topic = "aegiscore-threats"
+# private_key = "base64-encoded-ed25519-private-key"
+
+[ui]
+enabled = true
+listen_addr = "127.0.0.1:8080"
+# tls_cert = "/etc/aegiscore/tls/ui-cert.pem"
+# tls_key = "/etc/aegiscore/tls/ui-key.pem"
+
+[logging]
+level = "info"
+format = "json"
+file = "/var/log/aegiscore/aegiscore.log"
+max_size = 104857600  # 100MB
+max_files = 10

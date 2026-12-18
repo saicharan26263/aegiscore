@@ -1,0 +1,1723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AegisCore Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --bg-primary: #0d1117;
+            --bg-secondary: #161b22;
+            --bg-tertiary: #21262d;
+            --border: #30363d;
+            --text-primary: #e6edf3;
+            --text-secondary: #8b949e;
+            --accent: #58a6ff;
+            --accent-hover: #79b8ff;
+            --success: #3fb950;
+            --warning: #d29922;
+            --danger: #f85149;
+            --danger-bg: rgba(248, 81, 73, 0.16);
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            line-height: 1.45;
+        }
+        .dashboard {
+            display: grid;
+            grid-template-columns: 260px 1fr;
+            grid-template-rows: 64px 1fr;
+            min-height: 100vh;
+        }
+        /* Sidebar */
+        .sidebar {
+            grid-row: 1 / 3;
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            overflow-y: auto;
+            padding-bottom: 16px;
+        }
+        .sidebar-header {
+            padding: 16px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            height: 64px;
+        }
+        .logo {
+            width: 34px;
+            height: 34px;
+            background: linear-gradient(135deg, var(--accent), #a371f7);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 15px;
+            color: #0d1117;
+            flex-shrink: 0;
+        }
+        .sidebar-title { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+        .sidebar-sub { font-size: 11px; color: var(--text-secondary); }
+        .nav-section {
+            padding: 16px 16px 6px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+            letter-spacing: 0.6px;
+        }
+        .nav-item {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            padding: 10px 14px;
+            margin: 2px 8px;
+            border-radius: 8px;
+            color: var(--text-secondary);
+            text-decoration: none;
+            transition: all 0.15s ease;
+            cursor: pointer;
+            border: 1px solid transparent;
+            background: none;
+            width: calc(100% - 16px);
+            text-align: left;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        .nav-item:hover {
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+        }
+        .nav-item.active {
+            background: rgba(88, 166, 255, 0.14);
+            color: var(--accent-hover);
+            border-color: rgba(88, 166, 255, 0.3);
+        }
+        .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
+        .nav-badge {
+            margin-left: auto;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+        .sidebar-footer {
+            margin-top: auto;
+            padding: 14px 16px 0;
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--text-secondary);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .sidebar-footer strong { color: var(--text-primary); font-weight: 600; }
+        /* Header */
+        .header {
+            grid-column: 2;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 24px;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            gap: 12px;
+        }
+        .header-left { display: flex; align-items: center; gap: 14px; }
+        .page-title { font-size: 19px; font-weight: 600; }
+        .header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            font-size: 12px;
+            color: var(--text-primary);
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--success);
+            flex-shrink: 0;
+        }
+        .status-dot.warning { background: var(--warning); }
+        .status-dot.danger { background: var(--danger); }
+        .last-updated { font-size: 12px; color: var(--text-secondary); }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            padding: 8px 14px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 500;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        .btn-primary { background: var(--accent); color: #0d1117; font-weight: 600; }
+        .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+        .btn-secondary { background: var(--bg-tertiary); color: var(--text-primary); border-color: var(--border); }
+        .btn-secondary:hover:not(:disabled) { background: var(--border); }
+        .btn-danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
+        .btn-danger:hover:not(:disabled) { background: var(--danger); color: white; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
+        /* Main Content */
+        .main { padding: 24px; overflow-y: auto; display: none; }
+        .main.active { display: block; }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .stat-card {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 18px 20px;
+        }
+        .stat-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .stat-icon {
+            width: 38px; height: 38px;
+            border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .stat-icon.blue { background: rgba(88, 166, 255, 0.15); color: var(--accent); }
+        .stat-icon.green { background: rgba(63, 185, 80, 0.15); color: var(--success); }
+        .stat-icon.yellow { background: rgba(210, 153, 34, 0.15); color: var(--warning); }
+        .stat-icon.red { background: rgba(248, 81, 73, 0.15); color: var(--danger); }
+        .stat-icon svg { width: 20px; height: 20px; }
+        .stat-value { font-size: 30px; font-weight: 700; line-height: 1.1; margin-bottom: 4px; }
+        .stat-label { font-size: 13px; color: var(--text-secondary); }
+        .stat-sub { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+        .charts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        /* Cards & Tables */
+        .card {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            overflow: hidden;
+            margin-bottom: 24px;
+        }
+        .card-header {
+            padding: 14px 20px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .card-title { font-size: 15px; font-weight: 600; }
+        .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .search-input, .filter-select {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-primary);
+            padding: 6px 10px;
+            font-size: 13px;
+        }
+        .search-input { min-width: 210px; }
+        .search-input:focus, .filter-select:focus { outline: none; border-color: var(--accent); }
+        .table-container { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px 16px; text-align: left; font-size: 13px; vertical-align: middle; }
+        th {
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-size: 11px;
+            background: var(--bg-tertiary);
+            white-space: nowrap;
+        }
+        tr { border-bottom: 1px solid var(--border); transition: background 0.1s; }
+        tbody tr:last-child { border-bottom: none; }
+        tbody tr:hover { background: rgba(48, 54, 61, 0.35); }
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: capitalize;
+            white-space: nowrap;
+        }
+        .badge-danger { background: var(--danger-bg); color: var(--danger); }
+        .badge-warning { background: rgba(210, 153, 34, 0.15); color: var(--warning); }
+        .badge-info { background: rgba(88, 166, 255, 0.15); color: var(--accent); }
+        .badge-success { background: rgba(63, 185, 80, 0.15); color: var(--success); }
+        .badge-neutral { background: var(--bg-tertiary); color: var(--text-secondary); }
+        .ip-address, code { font-family: 'SF Mono', 'Fira Code', ui-monospace, monospace; font-size: 12px; }
+        .muted { color: var(--text-secondary); }
+        .action-btn {
+            padding: 5px 9px;
+            border-radius: 6px;
+            font-size: 12px;
+            border: 1px solid var(--border);
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+            cursor: pointer;
+            transition: all 0.15s;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .action-btn:hover { background: var(--border); }
+        .action-btn.danger:hover { background: var(--danger); border-color: var(--danger); color: white; }
+        /* Charts */
+        .chart-wrap {
+            padding: 16px 20px;
+            min-height: 260px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        .chart-canvas-box { position: relative; width: 210px; height: 210px; flex-shrink: 0; }
+        .chart-canvas-bar { position: relative; width: 100%; height: 230px; }
+        canvas { display: block; width: 100%; height: 100%; }
+        .chart-legend {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 150px;
+            flex: 1;
+        }
+        .legend-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 13px;
+            gap: 10px;
+        }
+        .legend-label { display: flex; align-items: center; gap: 8px; color: var(--text-primary); }
+        .legend-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+        /* Modal */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.72);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            padding: 16px;
+        }
+        .modal-overlay.open { display: flex; }
+        .modal {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px;
+            width: 100%;
+            max-width: 480px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+        }
+        .modal-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
+        .form-group { margin-bottom: 14px; }
+        .form-label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-primary); }
+        .form-input {
+            width: 100%;
+            padding: 9px 12px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+        .form-input:focus { outline: none; border-color: var(--accent); }
+        .form-error {
+            background: var(--danger-bg);
+            color: var(--danger);
+            border: 1px solid rgba(248, 81, 73, 0.4);
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 12px;
+            margin-bottom: 12px;
+            display: none;
+        }
+        .form-error.visible { display: block; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+        /* Empty state & Toast */
+        .empty-state {
+            text-align: center;
+            padding: 44px 20px;
+            color: var(--text-secondary);
+        }
+        .empty-state svg { width: 42px; height: 42px; margin-bottom: 10px; opacity: 0.45; }
+        .empty-state p { font-size: 13px; }
+        .toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 200;
+        }
+        .toast {
+            padding: 10px 16px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 500;
+            border: 1px solid var(--border);
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        }
+        .toast.success { border-color: rgba(63, 185, 80, 0.5); color: var(--success); }
+        .toast.error { border-color: rgba(248, 81, 73, 0.5); color: var(--danger); }
+        /* Mobile */
+        .sidebar-toggle { display: none; }
+        .sidebar-backdrop { display: none; }
+        @media (max-width: 1024px) {
+            .dashboard { grid-template-columns: 1fr; grid-template-rows: 64px 1fr; }
+            .sidebar {
+                position: fixed;
+                left: -270px;
+                top: 0;
+                bottom: 0;
+                width: 260px;
+                z-index: 60;
+                transition: left 0.2s ease;
+            }
+            .sidebar.open { left: 0; }
+            .sidebar-backdrop.open {
+                display: block;
+                position: fixed;
+                inset: 0;
+                background: rgba(0, 0, 0, 0.55);
+                z-index: 50;
+            }
+            .header { grid-column: 1; padding: 0 16px; }
+            .main { grid-column: 1; padding: 16px; }
+            .sidebar-toggle { display: inline-flex; }
+            .last-updated { display: none; }
+        }
+    </style>
+</head>
+<body>
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+<div class="dashboard">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">A</div>
+            <div>
+                <div class="sidebar-title">AegisCore</div>
+                <div class="sidebar-sub" id="daemonVersionLabel">IDS · IPS · WAF · EDR</div>
+            </div>
+        </div>
+
+        <div class="nav-section">Overview</div>
+        <button class="nav-item active" data-tab="dashboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-tab="decisions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            <span>Active Decisions</span>
+            <span class="nav-badge badge-danger" id="navDecisionsCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="alerts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Alerts</span>
+            <span class="nav-badge badge-warning" id="navAlertsCount">0</span>
+        </button>
+
+        <div class="nav-section">Detection</div>
+        <button class="nav-item" data-tab="rules">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Rules</span>
+            <span class="nav-badge badge-info" id="navRulesCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="anomalies">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span>Anomalies</span>
+        </button>
+
+        <div class="nav-section">System</div>
+        <button class="nav-item" data-tab="peers">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="M16 21.5A2.5 2.5 0 0 1 13.5 19H11"/><path d="M14 21V14"/><path d="M8 21V18"/><path d="M18 11V5"/><path d="M8 11V5"/></svg>
+            <span>P2P Peers</span>
+            <span class="nav-badge badge-neutral" id="navPeersCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Settings</span>
+        </button>
+
+        <div class="sidebar-footer">
+            <div>Mode: <strong id="sidebarMode">standalone</strong></div>
+            <div>Uptime: <strong id="sidebarUptime">0s</strong></div>
+            <div>API Requests: <strong id="sidebarApiReqs">0</strong></div>
+        </div>
+    </aside>
+
+    <!-- Header -->
+    <header class="header">
+        <div class="header-left">
+            <button class="sidebar-toggle btn btn-secondary" id="sidebarToggleBtn" aria-label="Open menu">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+            <h1 class="page-title" id="pageTitle">Dashboard</h1>
+        </div>
+        <div class="header-right">
+            <span class="last-updated" id="lastUpdatedLabel">Connecting...</span>
+            <div class="status-indicator" id="statusIndicator">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="statusText">Connecting</span>
+            </div>
+            <button class="btn btn-secondary" id="refreshBtn" title="Refresh all telemetry">Refresh</button>
+            <button class="btn btn-primary" id="openBlockModalBtn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                Block IP
+            </button>
+        </div>
+    </header>
+
+    <!-- Dashboard Tab -->
+    <main class="main active" id="tab-dashboard">
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-header">
+                    <div class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></div>
+                </div>
+                <div class="stat-value" id="statActiveDecisions">0</div>
+                <div class="stat-label">Active Blocks</div>
+                <div class="stat-sub" id="statDecisionsSub">0 enforced targets</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-header">
+                    <div class="stat-icon yellow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></div>
+                </div>
+                <div class="stat-value" id="statAlertsHour">0</div>
+                <div class="stat-label">Alerts (Last Hour)</div>
+                <div class="stat-sub" id="statAlertsSub">0 total alerts</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-header">
+                    <div class="stat-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+                </div>
+                <div class="stat-value" id="statEventsProcessed">0</div>
+                <div class="stat-label">Events Processed</div>
+                <div class="stat-sub" id="statEventsSub">0.0 events/sec</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-header">
+                    <div class="stat-icon red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+                </div>
+                <div class="stat-value" id="statWafAndAnomalies">0</div>
+                <div class="stat-label">Anomalies Detected</div>
+                <div class="stat-sub" id="statWafSub">0 WAF blocked · 0/0 rules enabled</div>
+            </div>
+        </div>
+
+        <div class="charts-grid">
+            <div class="card" style="margin-bottom: 0;">
+                <div class="card-header">
+                    <h3 class="card-title">Block Actions</h3>
+                </div>
+                <div class="chart-wrap">
+                    <div class="chart-canvas-box"><canvas id="actionsChart"></canvas></div>
+                    <div class="chart-legend" id="actionsLegend"></div>
+                </div>
+            </div>
+            <div class="card" style="margin-bottom: 0;">
+                <div class="card-header">
+                    <h3 class="card-title">Alerts by Category</h3>
+                </div>
+                <div class="chart-wrap">
+                    <div class="chart-canvas-bar"><canvas id="categoryChart"></canvas></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">Recent Decisions</h3>
+                <button class="btn btn-secondary btn-sm" data-nav="decisions">View All</button>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>IP / Target</th>
+                            <th>Action</th>
+                            <th>Rule</th>
+                            <th>Reason</th>
+                            <th>Source</th>
+                            <th>Expires</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="recentDecisionsBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">Recent Alerts</h3>
+                <button class="btn btn-secondary btn-sm" data-nav="alerts">View All</button>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Rule</th>
+                            <th>Category</th>
+                            <th>Severity</th>
+                            <th>Source IP</th>
+                            <th>Message</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recentAlertsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <!-- Decisions Tab -->
+    <main class="main" id="tab-decisions">
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">Active Decisions</h3>
+                <div class="toolbar">
+                    <input type="text" class="search-input" id="decisionsSearch" placeholder="Filter by target, rule, reason...">
+                    <select class="filter-select" id="decisionsActionFilter">
+                        <option value="">All Actions</option>
+                        <option value="drop">Drop</option>
+                        <option value="reject">Reject</option>
+                        <option value="tarpit">Tarpit</option>
+                        <option value="challenge">Challenge</option>
+                        <option value="alert">Alert</option>
+                    </select>
+                    <button class="btn btn-primary btn-sm" id="addDecisionTabBtn">+ Add Decision</button>
+                </div>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Target</th>
+                            <th>Action</th>
+                            <th>Scope</th>
+                            <th>Rule</th>
+                            <th>Reason</th>
+                            <th>Source</th>
+                            <th>Enforced</th>
+                            <th>Created</th>
+                            <th>Expires</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="allDecisionsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <!-- Alerts Tab -->
+    <main class="main" id="tab-alerts">
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">Security Alerts</h3>
+                <div class="toolbar">
+                    <input type="text" class="search-input" id="alertsSearch" placeholder="Filter alerts by IP, rule, message...">
+                    <select class="filter-select" id="alertsSeverityFilter">
+                        <option value="">All Severities</option>
+                        <option value="critical">Critical</option>
+                        <option value="high">High</option>
+                        <option value="medium">Medium</option>
+                        <option value="low">Low</option>
+                        <option value="info">Info</option>
+                    </select>
+                </div>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Rule</th>
+                            <th>Category</th>
+                            <th>Severity</th>
+                            <th>Source IP</th>
+                            <th>Message</th>
+                        </tr>
+                    </thead>
+                    <tbody id="alertsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <!-- Rules Tab -->
+    <main class="main" id="tab-rules">
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">Behavioral Detection Rules</h3>
+                <div class="toolbar">
+                    <input type="text" class="search-input" id="rulesSearch" placeholder="Filter rules by ID, name, category...">
+                    <select class="filter-select" id="rulesCategoryFilter">
+                        <option value="">All Categories</option>
+                    </select>
+                </div>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Name</th>
+                            <th>Category</th>
+                            <th>Severity</th>
+                            <th>Capacity</th>
+                            <th>Leak/s</th>
+                            <th>Actions</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="rulesBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <!-- Anomalies Tab -->
+    <main class="main" id="tab-anomalies">
+        <div class="stats-grid" id="anomalySummaryGrid"></div>
+        <div class="card">
+            <div class="card-header"><h3 class="card-title">Tracked Statistical Metrics</h3></div>
+            <div style="padding: 20px;">
+                <div class="stats-grid" style="margin-bottom: 0;" id="anomalyMetricsGrid"></div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Peers Tab -->
+    <main class="main" id="tab-peers">
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title">P2P Cluster Peers</h3>
+                <span class="badge badge-neutral" id="peersP2pStatusBadge">Standalone</span>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Peer ID</th>
+                            <th>Addresses</th>
+                            <th>Version</th>
+                            <th>Last Seen</th>
+                            <th>Decisions Shared</th>
+                            <th>Decisions Received</th>
+                            <th>Trust</th>
+                        </tr>
+                    </thead>
+                    <tbody id="peersBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <!-- Settings Tab -->
+    <main class="main" id="tab-settings">
+        <div class="card" style="max-width: 620px;">
+            <div class="card-header"><h3 class="card-title">Runtime Configuration</h3></div>
+            <form id="settingsForm" style="padding: 20px;">
+                <div class="form-group">
+                    <label class="form-label" for="cfgMode">Daemon Mode</label>
+                    <select class="form-input" id="cfgMode">
+                        <option value="standalone">Standalone</option>
+                        <option value="sensor">Sensor</option>
+                        <option value="brain">Brain</option>
+                        <option value="bouncer">Bouncer</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="cfgListenAddr">API Listen Address</label>
+                    <input type="text" class="form-input" id="cfgListenAddr" placeholder="127.0.0.1:8080" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="cfgEbpfEnabled">eBPF Enforcement Enabled</label>
+                    <select class="form-input" id="cfgEbpfEnabled">
+                        <option value="true">Yes</option>
+                        <option value="false">No</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="cfgP2pEnabled">P2P Threat Sharing Enabled</label>
+                    <select class="form-input" id="cfgP2pEnabled">
+                        <option value="true">Yes</option>
+                        <option value="false">No</option>
+                    </select>
+                </div>
+                <div class="form-error" id="settingsError"></div>
+                <button type="submit" class="btn btn-primary" id="saveConfigBtn">Save Configuration</button>
+            </form>
+        </div>
+    </main>
+</div>
+
+<!-- Add Decision Modal -->
+<div class="modal-overlay" id="decisionModal">
+    <div class="modal">
+        <h3 class="modal-title">Block IP / Add Decision</h3>
+        <form id="decisionForm">
+            <div class="form-group">
+                <label class="form-label" for="modalAction">Action</label>
+                <select class="form-input" id="modalAction">
+                    <option value="drop">Drop (Silent Block)</option>
+                    <option value="reject">Reject (TCP RST)</option>
+                    <option value="tarpit">Tarpit (Slow Response)</option>
+                    <option value="challenge">Challenge (CAPTCHA/PoW)</option>
+                    <option value="alert">Alert Only</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="modalTargetType">Target Type</label>
+                <select class="form-input" id="modalTargetType">
+                    <option value="Ip">IP Address</option>
+                    <option value="Cidr">CIDR Range</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label" id="modalTargetLabel" for="modalTarget">IP Address</label>
+                <input type="text" class="form-input" id="modalTarget" placeholder="198.51.100.42" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="modalReason">Reason</label>
+                <textarea class="form-input" id="modalReason" rows="2" placeholder="Manual block via dashboard" required></textarea>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="modalDuration">Duration (seconds, leave blank for permanent)</label>
+                <input type="number" class="form-input" id="modalDuration" min="1" placeholder="3600">
+            </div>
+            <div class="form-error" id="modalError"></div>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-secondary" id="closeModalBtn">Cancel</button>
+                <button type="submit" class="btn btn-danger" id="submitDecisionBtn">Block Target</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="toast-container" id="toastContainer"></div>
+
+<script>
+(function () {
+    'use strict';
+
+    const state = {
+        currentTab: 'dashboard',
+        stats: {},
+        decisions: [],
+        alerts: [],
+        rules: [],
+        anomalies: { metrics: {}, stats: { alerts_generated: 0, anomalies_detected: 0, metrics_tracked: 0 } },
+        peers: [],
+        config: { mode: 'standalone', api: { listen_addr: '127.0.0.1:8080' }, enforcement: { ebpf_enabled: true }, p2p_enabled: false },
+        wsConnected: false,
+        apiHealthy: false,
+        configDirty: false,
+        ws: null,
+    };
+
+    const tabTitles = {
+        dashboard: 'Dashboard',
+        decisions: 'Active Decisions',
+        alerts: 'Security Alerts',
+        rules: 'Behavioral Rules',
+        anomalies: 'Anomaly Detection',
+        peers: 'P2P Cluster Peers',
+        settings: 'Settings',
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(value) {
+        if (value === null || value === undefined) return '';
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function showToast(message, kind) {
+        const container = $('toastContainer');
+        const toast = document.createElement('div');
+        toast.className = 'toast ' + (kind || 'info');
+        toast.textContent = message;
+        container.appendChild(toast);
+        setTimeout(() => {
+            toast.remove();
+        }, 4000);
+    }
+
+    function formatDate(iso) {
+        if (!iso) return '-';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleString();
+    }
+
+    function formatExpiry(iso) {
+        if (!iso) return 'Permanent';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleString();
+    }
+
+    function formatUptime(secs) {
+        const s = Math.max(0, Math.floor(Number(secs) || 0));
+        const d = Math.floor(s / 86400);
+        const h = Math.floor((s % 86400) / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const rem = s % 60;
+        if (d > 0) return d + 'd ' + h + 'h ' + m + 'm';
+        if (h > 0) return h + 'h ' + m + 'm ' + rem + 's';
+        if (m > 0) return m + 'm ' + rem + 's';
+        return rem + 's';
+    }
+
+    function formatTarget(target) {
+        if (!target || typeof target !== 'object') return '-';
+        const kind = String(target.type || '').toLowerCase();
+        if (kind === 'ip') return target.ip || '-';
+        if (kind === 'cidr') return target.cidr || '-';
+        if (kind === 'asn') return 'AS' + target.asn;
+        if (kind === 'country') return target.code || '-';
+        if (kind === 'user') return 'user:' + (target.id || '-');
+        if (kind === 'session') return 'session:' + (target.id || '-');
+        if (kind === 'container') return 'container:' + (target.id || '-');
+        if (kind === 'process') return 'pid:' + target.pid;
+        if (kind === 'filepath') return target.path || '-';
+        return JSON.stringify(target);
+    }
+
+    function actionBadgeClass(action) {
+        const key = String(action || '').toLowerCase();
+        if (key === 'drop' || key === 'reject') return 'badge-danger';
+        if (key === 'tarpit') return 'badge-warning';
+        if (key === 'challenge' || key === 'alert') return 'badge-info';
+        if (key === 'allow') return 'badge-success';
+        return 'badge-neutral';
+    }
+
+    function severityBadgeClass(sev) {
+        const key = String(sev || '').toLowerCase();
+        if (key === 'critical' || key === 'high') return 'badge-danger';
+        if (key === 'medium') return 'badge-warning';
+        if (key === 'low') return 'badge-info';
+        return 'badge-neutral';
+    }
+
+    function humanCategory(cat) {
+        return String(cat || 'unknown')
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+
+    function setTab(tab) {
+        if (!tabTitles[tab]) tab = 'dashboard';
+        state.currentTab = tab;
+        document.querySelectorAll('.main').forEach((el) => {
+            el.classList.toggle('active', el.id === 'tab-' + tab);
+        });
+        document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
+        $('pageTitle').textContent = tabTitles[tab];
+        closeSidebar();
+        if (window.location.hash !== '#' + tab) {
+            history.replaceState(null, '', '#' + tab);
+        }
+        if (tab === 'dashboard') {
+            requestAnimationFrame(drawCharts);
+        }
+    }
+
+    function openSidebar() {
+        $('sidebar').classList.add('open');
+        $('sidebarBackdrop').classList.add('open');
+    }
+
+    function closeSidebar() {
+        $('sidebar').classList.remove('open');
+        $('sidebarBackdrop').classList.remove('open');
+    }
+
+    function openModal() {
+        $('modalError').textContent = '';
+        $('modalError').classList.remove('visible');
+        $('modalTarget').value = '';
+        $('modalReason').value = '';
+        $('modalDuration').value = '';
+        $('decisionModal').classList.add('open');
+        $('modalTarget').focus();
+    }
+
+    function closeModal() {
+        $('decisionModal').classList.remove('open');
+    }
+
+    function updateStatusBadge() {
+        const dot = $('statusDot');
+        const text = $('statusText');
+        if (state.apiHealthy && state.wsConnected) {
+            dot.className = 'status-dot';
+            text.textContent = 'Protection Active (Live)';
+        } else if (state.apiHealthy) {
+            dot.className = 'status-dot warning';
+            text.textContent = 'Protection Active (Polling)';
+        } else {
+            dot.className = 'status-dot danger';
+            text.textContent = 'API Disconnected';
+        }
+    }
+
+    async function fetchJson(path, options) {
+        const res = await fetch('/api/v1' + path, options);
+        const text = await res.text();
+        if (!res.ok) {
+            let msg = text;
+            try {
+                const parsed = JSON.parse(text);
+                if (parsed && parsed.error) msg = parsed.error;
+            } catch (_) {}
+            throw new Error(msg || ('HTTP ' + res.status));
+        }
+        return text ? JSON.parse(text) : {};
+    }
+
+    async function loadAll() {
+        const jobs = [
+            fetchJson('/stats').then((d) => { state.stats = d || {}; }),
+            fetchJson('/decisions').then((d) => { state.decisions = Array.isArray(d.decisions) ? d.decisions : []; }),
+            fetchJson('/alerts').then((d) => { state.alerts = Array.isArray(d.alerts) ? d.alerts : []; }),
+            fetchJson('/rules').then((d) => { state.rules = Array.isArray(d.rules) ? d.rules : []; }),
+            fetchJson('/anomalies').then((d) => { state.anomalies = d || {}; }),
+            fetchJson('/peers').then((d) => { state.peers = Array.isArray(d.peers) ? d.peers : []; }),
+            fetchJson('/config').then((d) => {
+                if (d && !state.configDirty) {
+                    state.config = d;
+                    syncSettingsForm();
+                }
+            }),
+        ];
+
+        const results = await Promise.allSettled(jobs);
+        const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+        state.apiHealthy = succeeded > 0;
+        if (state.apiHealthy) {
+            $('lastUpdatedLabel').textContent = 'Updated ' + new Date().toLocaleTimeString();
+        }
+        updateStatusBadge();
+        renderAll();
+    }
+
+    function renderAll() {
+        renderStats();
+        renderRecentDecisions();
+        renderRecentAlerts();
+        renderAllDecisions();
+        renderAlerts();
+        renderRules();
+        renderAnomalies();
+        renderPeers();
+        drawCharts();
+    }
+
+    function renderStats() {
+        const s = state.stats || {};
+        const activeDecisions = s.decisions_active ?? state.decisions.length;
+        const alertsLastHour = s.alerts_last_hour ?? 0;
+        const alertsTotal = s.alerts_total ?? state.alerts.length;
+        const eventsProcessed = Number(s.events_processed || 0);
+        const eventsPerSec = Number(s.events_per_sec || 0);
+        const anomaliesDetected = Number(s.anomalies_detected || 0);
+        const wafBlocked = Number(s.waf_blocked || 0);
+        const rulesEnabled = s.rules_enabled ?? state.rules.filter((r) => r.enabled).length;
+        const rulesTotal = s.rules_total ?? state.rules.length;
+
+        $('statActiveDecisions').textContent = activeDecisions.toLocaleString();
+        const actions = s.actions || {};
+        const actionSummary = Object.entries(actions)
+            .map(([k, v]) => v + ' ' + k.toLowerCase())
+            .join(' · ');
+        $('statDecisionsSub').textContent = actionSummary || 'No active enforcement actions';
+
+        $('statAlertsHour').textContent = Number(alertsLastHour).toLocaleString();
+        $('statAlertsSub').textContent = Number(alertsTotal).toLocaleString() + ' total recorded';
+
+        $('statEventsProcessed').textContent = eventsProcessed.toLocaleString();
+        $('statEventsSub').textContent = eventsPerSec.toFixed(1) + ' events/sec';
+
+        $('statWafAndAnomalies').textContent = anomaliesDetected.toLocaleString();
+        $('statWafSub').textContent = wafBlocked + ' WAF blocked · ' + rulesEnabled + '/' + rulesTotal + ' rules enabled';
+
+        $('navDecisionsCount').textContent = activeDecisions;
+        $('navAlertsCount').textContent = state.alerts.length;
+        $('navRulesCount').textContent = state.rules.length;
+        $('navPeersCount').textContent = state.peers.length;
+
+        $('sidebarMode').textContent = (state.config && state.config.mode) ? state.config.mode : 'standalone';
+        $('sidebarUptime').textContent = formatUptime(s.uptime_secs);
+        $('sidebarApiReqs').textContent = Number(s.api_requests_total || 0).toLocaleString();
+    }
+
+    function emptyRowHtml(colspan, message) {
+        return '<tr><td colspan="' + colspan + '"><div class="empty-state">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
+            '<p>' + esc(message) + '</p></div></td></tr>';
+    }
+
+    function renderRecentDecisions() {
+        const tbody = $('recentDecisionsBody');
+        const items = state.decisions.slice(0, 10);
+        if (items.length === 0) {
+            tbody.innerHTML = emptyRowHtml(7, 'No active block decisions');
+            return;
+        }
+        tbody.innerHTML = items.map((d) => {
+            const target = formatTarget(d.target);
+            return '<tr>' +
+                '<td><span class="ip-address">' + esc(target) + '</span></td>' +
+                '<td><span class="badge ' + actionBadgeClass(d.action) + '">' + esc(d.action) + '</span></td>' +
+                '<td><code>' + esc(d.rule_id || '-') + '</code></td>' +
+                '<td>' + esc(d.reason || '-') + '</td>' +
+                '<td><span class="badge badge-neutral">' + esc(d.source || '-') + '</span></td>' +
+                '<td>' + esc(formatExpiry(d.expires_at)) + '</td>' +
+                '<td><button class="action-btn danger" data-remove-id="' + esc(d.id) + '" title="Remove decision">Unblock</button></td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    function renderRecentAlerts() {
+        const tbody = $('recentAlertsBody');
+        const items = state.alerts.slice(0, 5);
+        if (items.length === 0) {
+            tbody.innerHTML = emptyRowHtml(6, 'No security alerts triggered yet');
+            return;
+        }
+        tbody.innerHTML = items.map((a) => '<tr>' +
+            '<td>' + esc(formatDate(a.timestamp)) + '</td>' +
+            '<td>' + esc(a.rule_name || a.rule_id || '-') + '</td>' +
+            '<td><span class="badge badge-neutral">' + esc(humanCategory(a.category)) + '</span></td>' +
+            '<td><span class="badge ' + severityBadgeClass(a.severity) + '">' + esc(a.severity) + '</span></td>' +
+            '<td><span class="ip-address">' + esc(a.source_ip || '-') + '</span></td>' +
+            '<td>' + esc(a.message || '-') + '</td>' +
+            '</tr>').join('');
+    }
+
+    function renderAllDecisions() {
+        const tbody = $('allDecisionsBody');
+        const q = ($('decisionsSearch').value || '').trim().toLowerCase();
+        const actionFilter = ($('decisionsActionFilter').value || '').toLowerCase();
+
+        const filtered = state.decisions.filter((d) => {
+            if (actionFilter && String(d.action || '').toLowerCase() !== actionFilter) return false;
+            if (!q) return true;
+            const target = formatTarget(d.target).toLowerCase();
+            return target.includes(q) ||
+                String(d.reason || '').toLowerCase().includes(q) ||
+                String(d.rule_id || '').toLowerCase().includes(q) ||
+                String(d.id || '').toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = emptyRowHtml(11, state.decisions.length === 0 ? 'No active decisions' : 'No decisions match your filter');
+            return;
+        }
+
+        tbody.innerHTML = filtered.map((d) => {
+            const target = formatTarget(d.target);
+            const enforcedBadge = d.enforced
+                ? '<span class="badge badge-success">Enforced</span>'
+                : '<span class="badge badge-neutral">Pending</span>';
+            return '<tr>' +
+                '<td><code>' + esc(String(d.id || '').slice(0, 8)) + '</code></td>' +
+                '<td><span class="ip-address">' + esc(target) + '</span></td>' +
+                '<td><span class="badge ' + actionBadgeClass(d.action) + '">' + esc(d.action) + '</span></td>' +
+                '<td>' + esc(d.scope || '-') + '</td>' +
+                '<td><code>' + esc(d.rule_id || '-') + '</code></td>' +
+                '<td>' + esc(d.reason || '-') + '</td>' +
+                '<td><span class="badge badge-neutral">' + esc(d.source || '-') + '</span></td>' +
+                '<td>' + enforcedBadge + '</td>' +
+                '<td>' + esc(formatDate(d.created_at)) + '</td>' +
+                '<td>' + esc(formatExpiry(d.expires_at)) + '</td>' +
+                '<td><button class="action-btn danger" data-remove-id="' + esc(d.id) + '">Unblock</button></td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    function renderAlerts() {
+        const tbody = $('alertsBody');
+        const q = ($('alertsSearch').value || '').trim().toLowerCase();
+        const sevFilter = ($('alertsSeverityFilter').value || '').toLowerCase();
+
+        const filtered = state.alerts.filter((a) => {
+            if (sevFilter && String(a.severity || '').toLowerCase() !== sevFilter) return false;
+            if (!q) return true;
+            return String(a.rule_name || '').toLowerCase().includes(q) ||
+                String(a.rule_id || '').toLowerCase().includes(q) ||
+                String(a.source_ip || '').toLowerCase().includes(q) ||
+                String(a.category || '').toLowerCase().includes(q) ||
+                String(a.message || '').toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = emptyRowHtml(6, state.alerts.length === 0 ? 'No alerts recorded yet' : 'No alerts match your filter');
+            return;
+        }
+
+        tbody.innerHTML = filtered.map((a) => '<tr>' +
+            '<td>' + esc(formatDate(a.timestamp)) + '</td>' +
+            '<td>' + esc(a.rule_name || a.rule_id || '-') + '</td>' +
+            '<td><span class="badge badge-neutral">' + esc(humanCategory(a.category)) + '</span></td>' +
+            '<td><span class="badge ' + severityBadgeClass(a.severity) + '">' + esc(a.severity) + '</span></td>' +
+            '<td><span class="ip-address">' + esc(a.source_ip || '-') + '</span></td>' +
+            '<td>' + esc(a.message || '-') + '</td>' +
+            '</tr>').join('');
+    }
+
+    function renderRules() {
+        const catSelect = $('rulesCategoryFilter');
+        const currentCat = catSelect.value;
+        const cats = Array.from(new Set(state.rules.map((r) => r.category).filter(Boolean))).sort();
+        catSelect.innerHTML = '<option value="">All Categories</option>' +
+            cats.map((c) => '<option value="' + esc(c) + '">' + esc(humanCategory(c)) + '</option>').join('');
+        catSelect.value = currentCat;
+
+        const tbody = $('rulesBody');
+        const q = ($('rulesSearch').value || '').trim().toLowerCase();
+        const catFilter = catSelect.value.toLowerCase();
+
+        const filtered = state.rules.filter((r) => {
+            if (catFilter && String(r.category || '').toLowerCase() !== catFilter) return false;
+            if (!q) return true;
+            return String(r.id || '').toLowerCase().includes(q) ||
+                String(r.name || '').toLowerCase().includes(q) ||
+                String(r.description || '').toLowerCase().includes(q) ||
+                String(r.category || '').toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = emptyRowHtml(8, state.rules.length === 0 ? 'No behavioral rules loaded' : 'No rules match your filter');
+            return;
+        }
+
+        tbody.innerHTML = filtered.map((r) => {
+            const actionsHtml = (r.actions || []).map((a) => '<span class="badge badge-info" style="margin-right:4px;">' + esc(a) + '</span>').join('');
+            const statusBadge = r.enabled
+                ? '<span class="badge badge-success">Enabled</span>'
+                : '<span class="badge badge-neutral">Disabled</span>';
+            const leakStr = Number(r.leak_speed || 0).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+            return '<tr>' +
+                '<td><code>' + esc(r.id) + '</code></td>' +
+                '<td><div><strong>' + esc(r.name) + '</strong></div>' +
+                (r.description ? '<div class="muted" style="font-size:12px;">' + esc(r.description) + '</div>' : '') + '</td>' +
+                '<td>' + esc(humanCategory(r.category)) + '</td>' +
+                '<td><span class="badge ' + severityBadgeClass(r.severity) + '">' + esc(r.severity) + '</span></td>' +
+                '<td>' + esc(r.capacity) + '</td>' +
+                '<td>' + esc(leakStr || '0') + '</td>' +
+                '<td>' + (actionsHtml || '<span class="muted">-</span>') + '</td>' +
+                '<td>' + statusBadge + '</td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    function renderAnomalies() {
+        const stats = state.anomalies.stats || {};
+        const metrics = state.anomalies.metrics || state.anomalies.anomaly_metrics || {};
+        const summaryGrid = $('anomalySummaryGrid');
+        summaryGrid.innerHTML =
+            '<div class="stat-card"><div class="stat-value">' + esc(stats.metrics_tracked ?? Object.keys(metrics).length) + '</div><div class="stat-label">Metrics Tracked</div></div>' +
+            '<div class="stat-card"><div class="stat-value">' + esc(stats.anomalies_detected ?? 0) + '</div><div class="stat-label">Anomalies Detected</div></div>' +
+            '<div class="stat-card"><div class="stat-value">' + esc(stats.alerts_generated ?? 0) + '</div><div class="stat-label">Anomaly Alerts</div></div>';
+
+        const grid = $('anomalyMetricsGrid');
+        const entries = Object.entries(metrics);
+        if (entries.length === 0) {
+            grid.innerHTML = '<div class="empty-state" style="grid-column: 1 / -1;"><p>No anomaly metrics recorded yet. Metrics populate automatically as events arrive.</p></div>';
+            return;
+        }
+
+        grid.innerHTML = entries.map(([name, m]) => {
+            const hasZ = m.z_score !== null && m.z_score !== undefined;
+            const zText = hasZ ? Number(m.z_score).toFixed(2) : 'Baseline';
+            const isAnomaly = hasZ && Math.abs(Number(m.z_score)) > 3;
+            const badge = !hasZ
+                ? '<span class="badge badge-neutral">Collecting Baseline</span>'
+                : (isAnomaly ? '<span class="badge badge-danger">ANOMALY</span>' : '<span class="badge badge-success">Normal</span>');
+            return '<div class="stat-card">' +
+                '<div class="stat-header"><span class="ip-address">' + esc(name) + '</span>' + badge + '</div>' +
+                '<div class="stat-value" style="font-size:24px;">z = ' + esc(zText) + '</div>' +
+                '<div class="stat-sub">Mean: ' + Number(m.mean || 0).toFixed(2) + ' · StdDev: ' + Number(m.stddev || 0).toFixed(2) + '</div>' +
+                '</div>';
+        }).join('');
+    }
+
+    function renderPeers() {
+        const p2pBadge = $('peersP2pStatusBadge');
+        const enabled = Boolean(state.config && state.config.p2p_enabled);
+        p2pBadge.className = 'badge ' + (enabled ? 'badge-success' : 'badge-neutral');
+        p2pBadge.textContent = enabled ? 'P2P Active' : 'P2P Disabled';
+
+        const tbody = $('peersBody');
+        if (state.peers.length === 0) {
+            tbody.innerHTML = emptyRowHtml(7, enabled ? 'No P2P peers discovered yet (listening locally)' : 'P2P threat sharing is disabled');
+            return;
+        }
+
+        tbody.innerHTML = state.peers.map((p) => {
+            const trustPct = ((Number(p.trust_score || 0)) * 100).toFixed(0);
+            const trustClass = Number(p.trust_score || 0) >= 0.8 ? 'badge-success' : 'badge-warning';
+            return '<tr>' +
+                '<td><code>' + esc(String(p.peer_id || '').slice(0, 16)) + '</code></td>' +
+                '<td><span class="ip-address">' + esc((p.addresses || []).join(', ') || '-') + '</span></td>' +
+                '<td>' + esc(p.version || '-') + '</td>' +
+                '<td>' + esc(formatDate(p.last_seen)) + '</td>' +
+                '<td>' + esc(p.decisions_shared ?? 0) + '</td>' +
+                '<td>' + esc(p.decisions_received ?? 0) + '</td>' +
+                '<td><span class="badge ' + trustClass + '">' + esc(trustPct) + '%</span></td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    function syncSettingsForm() {
+        const cfg = state.config || {};
+        $('cfgMode').value = cfg.mode || 'standalone';
+        $('cfgListenAddr').value = (cfg.api && cfg.api.listen_addr) ? cfg.api.listen_addr : '127.0.0.1:8080';
+        const ebpf = cfg.enforcement ? Boolean(cfg.enforcement.ebpf_enabled) : true;
+        $('cfgEbpfEnabled').value = ebpf ? 'true' : 'false';
+        $('cfgP2pEnabled').value = cfg.p2p_enabled ? 'true' : 'false';
+    }
+
+    function setupCanvas(canvas) {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const width = Math.max(180, Math.floor(rect.width));
+        const height = Math.max(180, Math.floor(rect.height));
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        canvas.style.width = width + 'px';
+        canvas.style.height = height + 'px';
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { ctx, width, height };
+    }
+
+    function drawCharts() {
+        drawActionsChart();
+        drawCategoryChart();
+    }
+
+    function drawActionsChart() {
+        const canvas = $('actionsChart');
+        if (!canvas) return;
+        const { ctx, width, height } = setupCanvas(canvas);
+        ctx.clearRect(0, 0, width, height);
+
+        const rawActions = state.stats.actions || {};
+        const normalized = {};
+        Object.entries(rawActions).forEach(([k, v]) => {
+            const key = k.toLowerCase();
+            normalized[key] = (normalized[key] || 0) + Number(v || 0);
+        });
+
+        const series = [
+            { key: 'drop', label: 'Drop', color: '#f85149' },
+            { key: 'tarpit', label: 'Tarpit', color: '#d29922' },
+            { key: 'reject', label: 'Reject', color: '#58a6ff' },
+            { key: 'challenge', label: 'Challenge', color: '#a371f7' },
+            { key: 'alert', label: 'Alert', color: '#8b949e' },
+        ];
+
+        const total = series.reduce((acc, s) => acc + (normalized[s.key] || 0), 0);
+        const cx = width / 2;
+        const cy = height / 2;
+        const radius = Math.min(width, height) * 0.42;
+        const inner = radius * 0.62;
+
+        if (total === 0) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+            ctx.arc(cx, cy, inner, 0, Math.PI * 2, true);
+            ctx.fillStyle = '#21262d';
+            ctx.fill();
+        } else {
+            let angle = -Math.PI / 2;
+            series.forEach((s) => {
+                const count = normalized[s.key] || 0;
+                if (count <= 0) return;
+                const slice = (count / total) * Math.PI * 2;
+                ctx.beginPath();
+                ctx.arc(cx, cy, radius, angle, angle + slice);
+                ctx.arc(cx, cy, inner, angle + slice, angle, true);
+                ctx.closePath();
+                ctx.fillStyle = s.color;
+                ctx.fill();
+                angle += slice;
+            });
+        }
+
+        ctx.fillStyle = '#e6edf3';
+        ctx.font = 'bold 26px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(total), cx, cy - 6);
+        ctx.fillStyle = '#8b949e';
+        ctx.font = '12px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillText(total === 1 ? 'decision' : 'decisions', cx, cy + 16);
+
+        $('actionsLegend').innerHTML = series.map((s) => {
+            const count = normalized[s.key] || 0;
+            return '<div class="legend-row">' +
+                '<span class="legend-label"><span class="legend-dot" style="background:' + s.color + '"></span>' + esc(s.label) + '</span>' +
+                '<strong>' + esc(count) + '</strong>' +
+                '</div>';
+        }).join('');
+    }
+
+    function drawCategoryChart() {
+        const canvas = $('categoryChart');
+        if (!canvas) return;
+        const { ctx, width, height } = setupCanvas(canvas);
+        ctx.clearRect(0, 0, width, height);
+
+        let catMap = Object.assign({}, state.stats.alerts_by_category || {});
+        if (Object.keys(catMap).length === 0 && state.alerts.length > 0) {
+            state.alerts.forEach((a) => {
+                const k = String(a.category || 'unknown');
+                catMap[k] = (catMap[k] || 0) + 1;
+            });
+        }
+
+        const entries = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        if (entries.length === 0) {
+            ctx.fillStyle = '#8b949e';
+            ctx.font = '13px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('No alert categories recorded yet', width / 2, height / 2);
+            return;
+        }
+
+        const padLeft = 38;
+        const padRight = 16;
+        const padTop = 24;
+        const padBottom = 42;
+        const plotW = Math.max(80, width - padLeft - padRight);
+        const plotH = Math.max(80, height - padTop - padBottom);
+        const maxVal = Math.max(1, ...entries.map((e) => Number(e[1])));
+
+        // Horizontal grid lines
+        ctx.strokeStyle = '#30363d';
+        ctx.lineWidth = 1;
+        ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = '#8b949e';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        const steps = 4;
+        for (let i = 0; i <= steps; i++) {
+            const y = padTop + plotH - (plotH * i) / steps;
+            ctx.beginPath();
+            ctx.moveTo(padLeft, y);
+            ctx.lineTo(padLeft + plotW, y);
+            ctx.stroke();
+            const tickVal = Math.round((maxVal * i) / steps);
+            ctx.fillText(String(tickVal), padLeft - 8, y);
+        }
+
+        const slotW = plotW / entries.length;
+        const barW = Math.min(48, slotW * 0.56);
+        const palette = ['#58a6ff', '#3fb950', '#d29922', '#f85149', '#a371f7', '#79c0ff'];
+
+        entries.forEach(([cat, val], idx) => {
+            const num = Number(val);
+            const barH = Math.max(4, (num / maxVal) * plotH);
+            const x = padLeft + slotW * idx + (slotW - barW) / 2;
+            const y = padTop + plotH - barH;
+
+            ctx.fillStyle = palette[idx % palette.length];
+            ctx.beginPath();
+            if (ctx.roundRect) {
+                ctx.roundRect(x, y, barW, barH, [4, 4, 0, 0]);
+            } else {
+                ctx.rect(x, y, barW, barH);
+            }
+            ctx.fill();
+
+            ctx.fillStyle = '#e6edf3';
+            ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(String(num), x + barW / 2, y - 4);
+
+            const label = humanCategory(cat);
+            const shortLabel = label.length > 14 ? label.slice(0, 12) + '..' : label;
+            ctx.fillStyle = '#8b949e';
+            ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.textBaseline = 'top';
+            ctx.fillText(shortLabel, x + barW / 2, padTop + plotH + 8);
+        });
+    }
+
+    async function removeDecision(id) {
+        if (!id) return;
+        try {
+            await fetchJson('/decisions/' + encodeURIComponent(id), { method: 'DELETE' });
+            showToast('Decision removed', 'success');
+            await loadAll();
+        } catch (err) {
+            showToast('Failed to remove decision: ' + err.message, 'error');
+        }
+    }
+
+    function connectWebSocket() {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const url = proto + '//' + window.location.host + '/ws';
+        try {
+            const ws = new WebSocket(url);
+            state.ws = ws;
+            ws.onopen = () => {
+                state.wsConnected = true;
+                updateStatusBadge();
+            };
+            ws.onmessage = (ev) => {
+                try {
+                    const msg = JSON.parse(ev.data);
+                    if (msg && msg.type === 'stats') {
+                        const prevDecisions = state.stats.decisions_active;
+                        const prevAlerts = state.stats.alerts_total;
+                        state.stats.decisions_active = msg.decisions_active;
+                        state.stats.alerts_total = msg.alerts_total;
+                        state.stats.events_processed = msg.events_processed;
+                        state.stats.events_per_sec = msg.events_per_sec;
+                        state.stats.anomalies_detected = msg.anomalies_detected;
+                        state.stats.waf_blocked = msg.waf_blocked;
+                        state.apiHealthy = true;
+                        $('lastUpdatedLabel').textContent = 'Updated ' + new Date().toLocaleTimeString();
+                        renderStats();
+                        updateStatusBadge();
+                        if (prevDecisions !== msg.decisions_active || prevAlerts !== msg.alerts_total) {
+                            loadAll();
+                        }
+                    }
+                } catch (_) {}
+            };
+            ws.onclose = () => {
+                state.wsConnected = false;
+                updateStatusBadge();
+                setTimeout(connectWebSocket, 5000);
+            };
+            ws.onerror = () => {
+                ws.close();
+            };
+        } catch (_) {
+            state.wsConnected = false;
+            updateStatusBadge();
+        }
+    }
+
+    function bindEvents() {
+        document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
+            btn.addEventListener('click', () => setTab(btn.dataset.tab));
+        });
+        document.querySelectorAll('[data-nav]').forEach((btn) => {
+            btn.addEventListener('click', () => setTab(btn.dataset.nav));
+        });
+
+        $('sidebarToggleBtn').addEventListener('click', openSidebar);
+        $('sidebarBackdrop').addEventListener('click', closeSidebar);
+        $('refreshBtn').addEventListener('click', () => loadAll());
+
+        $('openBlockModalBtn').addEventListener('click', openModal);
+        $('addDecisionTabBtn').addEventListener('click', openModal);
+        $('closeModalBtn').addEventListener('click', closeModal);
+        $('decisionModal').addEventListener('click', (e) => {
+            if (e.target === $('decisionModal')) closeModal();
+        });
+
+        $('modalTargetType').addEventListener('change', (e) => {
+            const isCidr = e.target.value === 'Cidr';
+            $('modalTargetLabel').textContent = isCidr ? 'CIDR Range (e.g. 192.168.1.0/24)' : 'IP Address';
+            $('modalTarget').placeholder = isCidr ? '192.168.1.0/24' : '198.51.100.42';
+        });
+
+        $('decisionForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const errEl = $('modalError');
+            errEl.textContent = '';
+            errEl.classList.remove('visible');
+
+            const action = $('modalAction').value;
+            const targetType = $('modalTargetType').value;
+            const targetVal = $('modalTarget').value.trim();
+            const reason = $('modalReason').value.trim();
+            const durRaw = $('modalDuration').value.trim();
+
+            if (!targetVal || !reason) {
+                errEl.textContent = 'Target and reason are required.';
+                errEl.classList.add('visible');
+                return;
+            }
+
+            const target = targetType === 'Cidr'
+                ? { type: 'Cidr', cidr: targetVal }
+                : { type: 'Ip', ip: targetVal };
+
+            const payload = {
+                action: action,
+                target: target,
+                reason: reason,
+                rule_id: 'manual',
+                duration: durRaw ? parseInt(durRaw, 10) : null,
+            };
+
+            const submitBtn = $('submitDecisionBtn');
+            submitBtn.disabled = true;
+            try {
+                await fetchJson('/decisions', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                closeModal();
+                showToast('Decision added for ' + targetVal, 'success');
+                await loadAll();
+            } catch (err) {
+                errEl.textContent = err.message;
+                errEl.classList.add('visible');
+            } finally {
+                submitBtn.disabled = false;
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-remove-id]');
+            if (btn) {
+                removeDecision(btn.getAttribute('data-remove-id'));
+            }
+        });
+
+        ['decisionsSearch', 'decisionsActionFilter'].forEach((id) => {
+            $(id).addEventListener('input', renderAllDecisions);
+            $(id).addEventListener('change', renderAllDecisions);
+        });
+        ['alertsSearch', 'alertsSeverityFilter'].forEach((id) => {
+            $(id).addEventListener('input', renderAlerts);
+            $(id).addEventListener('change', renderAlerts);
+        });
+        ['rulesSearch', 'rulesCategoryFilter'].forEach((id) => {
+            $(id).addEventListener('input', renderRules);
+            $(id).addEventListener('change', renderRules);
+        });
+
+        ['cfgMode', 'cfgListenAddr', 'cfgEbpfEnabled', 'cfgP2pEnabled'].forEach((id) => {
+            $(id).addEventListener('change', () => { state.configDirty = true; });
+            $(id).addEventListener('input', () => { state.configDirty = true; });
+        });
+
+        $('settingsForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const errEl = $('settingsError');
+            errEl.textContent = '';
+            errEl.classList.remove('visible');
+
+            const payload = {
+                mode: $('cfgMode').value,
+                api: { listen_addr: $('cfgListenAddr').value.trim() },
+                enforcement: { ebpf_enabled: $('cfgEbpfEnabled').value === 'true' },
+                p2p_enabled: $('cfgP2pEnabled').value === 'true',
+            };
+
+            const btn = $('saveConfigBtn');
+            btn.disabled = true;
+            try {
+                const updated = await fetchJson('/config', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                state.config = updated;
+                state.configDirty = false;
+                syncSettingsForm();
+                renderStats();
+                renderPeers();
+                showToast('Configuration updated', 'success');
+            } catch (err) {
+                errEl.textContent = err.message;
+                errEl.classList.add('visible');
+            } finally {
+                btn.disabled = false;
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            if (state.currentTab === 'dashboard') drawCharts();
+        });
+        window.addEventListener('hashchange', () => {
+            const h = (window.location.hash || '').replace(/^#/, '');
+            if (tabTitles[h]) setTab(h);
+        });
+    }
+
+    function init() {
+        bindEvents();
+        const initialTab = (window.location.hash || '').replace(/^#/, '');
+        if (tabTitles[initialTab]) setTab(initialTab);
+        loadAll();
+        connectWebSocket();
+        setInterval(loadAll, 10000);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+[package]
+name = "aegis-ebpf"
+version = "0.1.0"
+edition = "2021"
+description = "eBPF/XDP programs for wire-speed packet filtering"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+aegis-common = { path = "../aegis-common" }
+aya = { workspace = true }
+aya-ebpf = { workspace = true }
+aya-log-ebpf = { workspace = true }
+aya-log = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+serde_json = { workspace = true }
+dashmap = { workspace = true }
+parking_lot = { workspace = true }
+socket2 = "0.5"
+ipnet = "2.9"
+uuid = { workspace = true }
+futures = { workspace = true }
+chrono = { workspace = true }
+nix = { version = "0.28", optional = true, features = ["net"] }
+libc = { workspace = true }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+nix = { version = "0.28", features = ["net"] }
+libc = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+nix = { version = "0.28", features = ["net"] }
+libc = "0.2"
+
+[features]
+default = ["userspace"]
+userspace = []
+bpf = []
+
+[package.metadata.aya]
+# BPF program configurations
+programs = [
+    { name = "xdp_drop", crate_type = "cdylib", path = "src/bpf/xdp_drop.rs" },
+    { name = "tc_ingress", crate_type = "cdylib", path = "src/bpf/tc_ingress.rs" },
+    { name = "fim_watch", crate_type = "cdylib", path = "src/bpf/fim_watch.rs" },
+    { name = "process_exec", crate_type = "cdylib", path = "src/bpf/process_exec.rs" },
+]

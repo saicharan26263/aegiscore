@@ -1,0 +1,12 @@
+[package]
+name = "aegis-rules"
+version = "0.1.0"
+edition = "2021"
+description = "AegisCore default rules and parsers"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+aegis-common = { path = "../aegis-common" }
+serde = { workspace = true }
+serde_yaml = { workspace = true }

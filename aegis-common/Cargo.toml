@@ -1,0 +1,21 @@
+[package]
+name = "aegis-common"
+version = "0.1.0"
+edition = "2021"
+description = "Core data models and shared types for AegisCore"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+bytes = { workspace = true }
+dashmap = { workspace = true }
+parking_lot = { workspace = true }
+smallvec = { workspace = true }
+blake3 = { workspace = true }

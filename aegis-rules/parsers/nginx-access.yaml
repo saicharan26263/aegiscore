@@ -1,0 +1,23 @@
+name: "nginx-access"
+description: "Parse Nginx access logs"
+source_type: "file"
+patterns:
+  - name: "combined"
+    pattern: '(?P<ip>\S+) - (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+) (?P<version>\S+)" (?P<status>\d+) (?P<size>\d+) "(?P<referer>[^"]*)" "(?P<ua>[^"]*)"'
+    fields: ["ip", "user", "time", "method", "uri", "version", "status", "size", "referer", "ua"]
+  - name: "combined_no_referer"
+    pattern: '(?P<ip>\S+) - (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<method>\S+) (?P<uri>\S+) (?P<version>\S+)" (?P<status>\d+) (?P<size>\d+) "-" "(?P<ua>[^"]*)"'
+    fields: ["ip", "user", "time", "method", "uri", "version", "status", "size", "ua"]
+mappings:
+  "ip": "source_ip"
+  "method": "method"
+  "uri": "path"
+  "status": "status_code"
+  "ua": "user_agent"
+post_process: |
+  // Extract path from URI
+  if let Some(uri) = extracted.get("uri") {
+      if let Some(path) = uri.split('?').next() {
+          extracted.insert("path".to_string(), path.to_string());
+      }
+  }

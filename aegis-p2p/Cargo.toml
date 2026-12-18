@@ -1,0 +1,29 @@
+[package]
+name = "aegis-p2p"
+version = "0.1.0"
+edition = "2021"
+description = "AegisCore P2P threat intelligence sharing"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+aegis-common = { path = "../aegis-common" }
+libp2p = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+dashmap = { workspace = true }
+parking_lot = { workspace = true }
+ed25519-dalek = { workspace = true }
+x25519-dalek = { workspace = true }
+blake3 = { workspace = true }
+lz4 = { workspace = true }
+uuid = { workspace = true }
+base64 = "0.21"
+futures = { workspace = true }
+chrono = { workspace = true }
+rand = { workspace = true }
+ipnet = "2.9"

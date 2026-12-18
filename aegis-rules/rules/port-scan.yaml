@@ -1,0 +1,25 @@
+id: "port-scan"
+name: "Port Scan Detection"
+description: "Detects connection attempts to multiple ports from the same source IP"
+category: "reconnaissance"
+severity: "medium"
+capacity: 20
+leak_speed: 0.1
+group_by:
+  - "source_ip"
+filter:
+  type: "category"
+  value: "network_connection"
+distinct:
+  field: "dest_port"
+  threshold: 15
+  window: 60
+stages: null
+actions:
+  - "drop"
+duration: 3600
+enabled: true
+metadata:
+  mitre_technique: "T1595.001"
+  references:
+    - "https://attack.mitre.org/techniques/T1595/001/"

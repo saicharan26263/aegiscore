@@ -1,0 +1,75 @@
+[package]
+name = "aegis-daemon"
+version = "0.1.0"
+edition = "2021"
+description = "AegisCore main daemon - ingestion, detection, enforcement orchestration"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+aegis-common = { path = "../aegis-common" }
+aegis-ebpf = { path = "../aegis-ebpf", optional = true }
+aegis-waf = { path = "../aegis-waf", optional = true }
+aegis-p2p = { path = "../aegis-p2p", optional = true }
+aegis-ui = { path = "../aegis-ui", optional = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+figment = { version = "0.10", features = ["toml", "yaml", "serde_json"] }
+config = { workspace = true }
+sled = { workspace = true }
+sqlx = { workspace = true }
+redb = { workspace = true }
+dashmap = { workspace = true }
+parking_lot = { workspace = true }
+crossbeam = { workspace = true }
+smallvec = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+once_cell = { workspace = true }
+lz4 = { workspace = true }
+zstd = { workspace = true }
+notify = "6.1"
+inotify = "0.10"
+# fanotify = "0.6"  # Not available on crates.io, use nix instead
+socket2 = "0.5"
+pnet = "0.35"
+nalgebra = "0.32"
+rand = "0.8"
+metrics = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
+reqwest = { workspace = true }
+ipnet = "2.9"
+axum = { workspace = true, features = ["ws"] }
+tower-http = { workspace = true, features = ["cors", "trace"] }
+rust-embed = { workspace = true }
+mime_guess = { workspace = true }
+serde_yaml = { workspace = true }
+ahash = { workspace = true }
+regex = { workspace = true }
+clap = { version = "4.5", features = ["derive", "env"] }
+toml = "0.8"
+clap_complete = "4.5"
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+nix = "0.28"
+libc = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+nix = "0.28"
+libc = "0.2"
+
+[features]
+default = ["ebpf", "waf", "p2p", "ui"]
+ebpf = ["aegis-ebpf"]
+waf = ["aegis-waf"]
+p2p = ["aegis-p2p"]
+ui = ["aegis-ui"]

@@ -1,0 +1,33 @@
+id: "http-xss"
+name: "Cross-Site Scripting (XSS) Detection"
+description: "Detects XSS attempts in HTTP requests"
+category: "web_attack"
+severity: "high"
+capacity: 10
+leak_speed: 0.16666666666666666
+group_by:
+  - "source_ip"
+filter:
+  type: "and"
+  exprs:
+    - type: "category"
+      value: "web_attack"
+    - type: "or"
+      exprs:
+        - type: "regex"
+          field: "body"
+          pattern: "(?i)(<script|javascript:|onload=|onerror=|onclick=|onmouseover=|eval\\(|alert\\(|document\\.cookie|document\\.write)"
+        - type: "regex"
+          field: "uri"
+          pattern: "(?i)(<script|javascript:|onload=|onerror=|onclick=|onmouseover=|eval\\(|alert\\(|document\\.cookie|document\\.write)"
+distinct: null
+stages: null
+actions:
+  - "drop"
+duration: 86400
+enabled: true
+metadata:
+  mitre_technique: "T1059.007"
+  references:
+    - "https://attack.mitre.org/techniques/T1059/007/"
+    - "https://owasp.org/www-community/attacks/xss/"

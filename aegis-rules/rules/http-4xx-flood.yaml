@@ -1,0 +1,31 @@
+id: "http-4xx-flood"
+name: "HTTP 4xx Flood Detection"
+description: "Detects excessive 4xx errors indicating scanning, fuzzing, or vulnerability probing"
+category: "web_attack"
+severity: "medium"
+capacity: 100
+leak_speed: 10.0
+group_by:
+  - "source_ip"
+filter:
+  type: "and"
+  exprs:
+    - type: "category"
+      value: "web_attack"
+    - type: "range"
+      field: "status_code"
+      min: 400
+      max: 499
+distinct:
+  field: "path"
+  threshold: 50
+  window: 300
+stages: null
+actions:
+  - "tarpit"
+duration: 1800
+enabled: true
+metadata:
+  mitre_technique: "T1595.001"
+  references:
+    - "https://attack.mitre.org/techniques/T1595/001/"

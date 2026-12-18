@@ -1,0 +1,121 @@
+[workspace]
+resolver = "2"
+members = [
+    "aegis-common",
+    "aegis-daemon",
+    "aegis-ebpf",
+    "aegis-waf",
+    "aegis-p2p",
+    "aegis-ui",
+    "aegis-cli",
+    "aegis-rules",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+description = "Next-generation open-source IDS/IPS/WAF/EDR engine"
+
+[workspace.dependencies]
+# Core async runtime
+tokio = { version = "1.38", features = ["full", "tracing"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+anyhow = "1.0"
+thiserror = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+toml = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.7", features = ["v4", "v7", "serde"] }
+
+# Configuration
+config = "0.14"
+figment = { version = "0.10", features = ["toml", "yaml", "serde_json"] }
+
+# Networking & HTTP
+axum = "0.7"
+tower = "0.4"
+tower-http = { version = "0.5", features = ["trace", "cors"] }
+hyper = { version = "1.0", features = ["full"] }
+http = "1.0"
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"] }
+
+# Database & Storage
+sled = "0.34"
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "sqlite", "chrono", "uuid", "migrate"] }
+redb = "0.17"
+
+# eBPF
+aya = "0.14"
+aya-ebpf = "0.3"
+aya-log-ebpf = "0.3"
+aya-log = "0.3"
+
+# Embedded assets
+rust-embed = "8.2"
+mime_guess = "2.0"
+
+# CLI
+clap = { version = "4.5", features = ["derive", "env"] }
+clap_complete = "4.5"
+
+# P2P
+libp2p = { version = "0.53", features = ["tcp", "noise", "yamux", "gossipsub", "identify", "ping", "relay", "dns", "mdns", "kad", "macros", "tokio"] }
+
+# Metrics & Observability
+metrics = "0.21"
+metrics-exporter-prometheus = "0.13"
+
+# Compression
+lz4 = "1.28"
+zstd = "0.13"
+
+# Cryptography
+ring = "0.17"
+x25519-dalek = "2.0"
+ed25519-dalek = "2.0"
+sha2 = "0.10"
+blake3 = "1.5"
+rand = "0.8"
+
+# Encoding
+base64 = "0.21"
+
+# Utilities
+dashmap = "5.5"
+parking_lot = "0.12"
+crossbeam = "0.8"
+smallvec = "1.10"
+bytes = "1.5"
+futures = "0.3"
+async-trait = "0.1"
+once_cell = "1.19"
+lazy_static = "1.4"
+regex = "1.10"
+ahash = "0.8"
+
+# Testing
+tempfile = "3.9"
+proptest = "1.4"
+
+# Platform-specific (used by crates that need them)
+nix = "0.28"
+libc = "0.2"
+
+[profile.release]
+lto = false
+opt-level = 2
+codegen-units = 8
+strip = true
+panic = "abort"
+
+[profile.release-lto]
+inherits = "release"
+lto = true
+opt-level = "z"
+codegen-units = 1

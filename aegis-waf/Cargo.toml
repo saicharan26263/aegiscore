@@ -1,0 +1,25 @@
+[package]
+name = "aegis-waf"
+version = "0.1.0"
+edition = "2021"
+description = "AegisCore WAF module - HTTP filtering, OWASP CRS, virtual patching"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/aegiscore/aegiscore"
+
+[dependencies]
+aegis-common = { path = "../aegis-common" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+hyper = { workspace = true }
+http = { workspace = true }
+regex = { workspace = true }
+lazy_static = { workspace = true }
+ahash = { workspace = true }
+smallvec = { workspace = true }

@@ -1,0 +1,19 @@
+# Rust build outputs (~13 GB)
+/target/
+**/*.rs.bk
+
+# Logs, temporary scratch files, and local errors
+*.log
+*.tmp
+*.swp
+*.swo
+error.txt
+/tmp/
+
+# Environment / local secrets
+.env
+.env.*
+
+# OS metadata
+.DS_Store
+Thumbs.db

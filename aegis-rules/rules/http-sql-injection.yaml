@@ -1,0 +1,33 @@
+id: "http-sql-injection"
+name: "SQL Injection Detection"
+description: "Detects SQL injection attempts in HTTP requests"
+category: "web_attack"
+severity: "critical"
+capacity: 5
+leak_speed: 0.1
+group_by:
+  - "source_ip"
+filter:
+  type: "and"
+  exprs:
+    - type: "category"
+      value: "web_attack"
+    - type: "or"
+      exprs:
+        - type: "regex"
+          field: "body"
+          pattern: "(?i)(union\\s+select|select\\s+.*\\s+from|insert\\s+into|update\\s+.*\\s+set|delete\\s+from|drop\\s+table|exec\\s*\\(|execute\\s*\\(|xp_cmdshell)"
+        - type: "regex"
+          field: "uri"
+          pattern: "(?i)(union\\s+select|select\\s+.*\\s+from|insert\\s+into|update\\s+.*\\s+set|delete\\s+from|drop\\s+table|exec\\s*\\(|execute\\s*\\(|xp_cmdshell)"
+distinct: null
+stages: null
+actions:
+  - "drop"
+duration: 86400
+enabled: true
+metadata:
+  mitre_technique: "T1190"
+  references:
+    - "https://attack.mitre.org/techniques/T1190/"
+    - "https://owasp.org/www-community/attacks/SQL_Injection"
