@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "AegisCore WAF module - HTTP filtering, OWASP CRS, virtual patching"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/aegiscore/aegiscore"
+repository = "https://github.com/saicharan26263/aegiscore"
 
 [dependencies]
 aegis-common = { path = "../aegis-common" }

@@ -1,6 +1,6 @@
 [Unit]
 Description=AegisCore - Next-Generation IDS/IPS/WAF/EDR
-Documentation=https://github.com/aegiscore/aegiscore
+Documentation=https://github.com/saicharan26263/aegiscore
 After=network-online.target
 Wants=network-online.target
 

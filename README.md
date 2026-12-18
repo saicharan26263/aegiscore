@@ -1,236 +1,159 @@
 # AegisCore 🛡️
 
-**Next-Generation Open-Source IDS/IPS/WAF/EDR Engine**
+**Next-Generation Open-Source IDS / IPS / WAF / EDR Engine in Rust**
 
-AegisCore combines the strengths of CrowdSec (behavioral log analysis, decoupled detection/remediation, collaborative threat intelligence) while eliminating every limitation — adding kernel-level eBPF/XDP packet dropping, host File Integrity Monitoring, lightweight Deep Packet Inspection, peer-to-peer multi-node decision syncing, and a built-in self-hosted Web UI — **with zero paywalls**.
-
-## 🎯 Design Principles
-
-| Principle | Implementation |
-|-----------|----------------|
-| **Extreme Efficiency** | Rust + tokio async runtime, zero GC pauses, static single-binary |
-| **Universal Compatibility** | Runs on ARMv6/128MB RAM to modern x86_64/ARM64 servers |
-| **Unified Architecture** | Single binary: `standalone` / `sensor` / `brain` / `bouncer` modes |
-| **Detect Anywhere, Enforce Everywhere** | Logs + FIM + Network → Single Engine → eBPF/nftables/Cloud/WAF |
+AegisCore unifies behavioral log analysis, real-time File Integrity Monitoring (FIM), an inline HTTP Web Application Firewall (WAF), statistical anomaly detection, decentralized peer-to-peer threat sharing, automated `nftables`/`iptables` firewall blocking, a full CLI (`aegisctl`), and a zero-dependency embedded Web Dashboard in a fast, memory-safe Rust workspace.
 
 ---
 
-## 🏗️ System Architecture
+## ✨ What AegisCore Can Do
 
-```
-┌─────────────────────────────────────────────────────────────────────────────────────┐
-│                              AEGISCORE DAEMON (Single Binary)                        │
-├─────────────────────────────────────────────────────────────────────────────────────┤
-│                                                                                      │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐             │
-│  │   INGESTION  │  │  DETECTION   │  │  ENFORCEMENT │  │     P2P      │             │
-│  │   MODULE     │──│   ENGINE     │──│   MODULE     │──│   MESH       │             │
-│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘             │
-│        │                  │                  │                  │                    │
-│        ▼                  ▼                  ▼                  ▼                    │
-│  ┌──────────────────────────────────────────────────────────────────────────────┐   │
-│  │                         LOCAL STATE STORE (sled / redb / SQLite)             │   │
-│  │  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐    │   │
-│  │  │ Events  │ │ Alerts  │ │Decisions│ │ Buckets │ │  Rules  │ │  Peers  │    │   │
-│  │  └─────────┘ └─────────┘ └─────────┘ └─────────┘ └─────────┘ └─────────┘    │   │
-│  └──────────────────────────────────────────────────────────────────────────────┘   │
-│                                                                                      │
-└─────────────────────────────────────────────────────────────────────────────────────┘
-                                    │
-        ┌───────────────────────────┼───────────────────────────┐
-        ▼                           ▼                           ▼
-┌───────────────┐           ┌───────────────┐           ┌───────────────┐
-│   eBPF/XDP    │           │  FALLBACK     │           │  APP/EDGE     │
-│   (Kernel)    │           │  (nftables/   │           │  BOUNCERS     │
-│   Wire-speed  │           │   iptables/   │           │  (Nginx/      │
-│   drop        │           │   pf/WFP)     │           │   Cloudflare/ │
-└───────────────┘           └───────────────┘           │   AWS WAF)    │
-                                                        └───────────────┘
+### 1. Real-Time Log Ingestion & Behavioral Detection (`aegis-daemon`)
+- **Live Log Tailing:** Watches files and directories (`/var/log/auth.log`, `/var/log/syslog`, `/var/log/nginx`, `/var/log/apache2`) via `inotify`, starting from EOF for existing logs and position `0` for newly created files while ignoring compressed archives (`.gz`, `.xz`, `.bz2`, `.zst`, `.zip`).
+- **Automatic Field Extraction:** Parses source IPv4/IPv6 addresses, usernames (`user_id` across `sshd`, `sudo`, and `pam_unix`), HTTP methods/paths/status codes, and syslog auth facility categorization.
+- **Leaky-Bucket Engine + Cached Regex:** Evaluates YAML behavioral rules in real time with per-key leaky buckets (`source_ip`, `user_id`, `path`, etc.), cooldowns (automatically cleared on explicit operator `unblock`), LRU eviction, distinct-value tracking, and thread-safe cached regexes.
 
-┌─────────────────────────────────────────────────────────────────────────────────────┐
-│                            EMBEDDED WEB UI (HTMX + Alpine.js)                       │
-│  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌─────────────┐ ┌─────────────┐   │
-│  │  Dashboard  │ │  Decisions  │ │   Alerts    │ │   Rules     │ │   Peers     │   │
-│  └─────────────┘ └─────────────┘ └─────────────┘ └─────────────┘ └─────────────┘   │
-└─────────────────────────────────────────────────────────────────────────────────────┘
-```
+### 2. Multi-Stage Kill-Chain Correlation & 10 Built-In MITRE ATT&CK Rules (`aegis-rules`)
+| Rule / Scenario ID | Type | Severity | Action | MITRE ATT&CK | What It Detects |
+|---|---|---|---|---|---|
+| `ssh-bruteforce` | Rule | High | Drop (`3600s`) | `T1110.001` | Repeated failed SSH logins from the same IP (`10` attempts) |
+| `http-4xx-flood` | Rule | Medium | Tarpit (`1800s`) | `T1595.001` | Web probing across `50+` distinct paths returning `4xx` |
+| `port-scan` | Rule | Medium | Drop (`3600s`) | `T1595.001` | Connection probes across `15+` distinct ports |
+| `http-sql-injection` | Rule | Critical | Drop (`86400s`) | `T1190` | SQL injection attempts in HTTP URIs / bodies |
+| `http-xss` | Rule | High | Drop (`86400s`) | `T1059.007` | Cross-Site Scripting payloads in HTTP requests |
+| `reverse-shell-c2` | Rule | Critical | Drop (`86400s`) | `T1059` | Immediate trigger on `/dev/tcp/`, `bash -i`, `nc -e`, Python socket shells, `curl/wget \| sh`, `mkfifo /tmp/` |
+| `privesc-sudo-tamper` | Rule | Critical | Drop / Alert | `T1548`, `T1098` | `sudo` auth failures (`authentication failure`, `incorrect password attempts`, `user NOT in sudoers`) or FIM tampering on `/etc/sudoers`, `/etc/passwd`, `/etc/shadow`, `authorized_keys` |
+| `persistence-implant` | Rule | High | Alert | `T1053.003`, `T1543.002` | FIM modifications inside `/etc/crontab`, `/etc/cron.d`, `/etc/systemd/system`, `/root/.ssh` |
+| `distributed-password-spray` | Rule | High | Alert | `T1110.003` | Groups failed auth attempts by `user_id` (`8` within a minute window) across distinct botnet IPs |
+| `killchain-recon-to-exploit` | Scenario | Critical | Drop (`86400s`) | `TA0043`, `TA0001`, `TA0002` | Two-stage chain: Stage 1 recon (`port-scan` / `http-4xx-flood`) -> Stage 2 exploit/brute-force from same IP within `900s` |
+
+### 3. Automated Firewall Enforcement (`aegis-ebpf` & `EnforcementManager`)
+- **Kernel `nftables` & `iptables` Enforcement:** Maintains `table inet aegiscore` sets (`blocklist_v4`, `blocklist_v6`, `blocklist_cidr_v4`, `blocklist_cidr_v6`) and falls back to `iptables`/`ipset` if configured.
+- **Safety Allowlisting:** Built-in protection ensuring loopback addresses (`127.0.0.1/32`, `::1/128`) and configured `[enforcement].allowlist` CIDRs can never be blocked.
+- **TTL Expiry & Instant Unblock:** Expired blocks are automatically evicted; explicit unblocking via CLI or Web UI immediately removes the kernel firewall rule and clears bucket cooldowns.
+
+### 4. Inline Web Application Firewall (`aegis-waf`)
+- Inspects HTTP requests hitting `/waf` and UI routes across URI, query args, headers, and body (including URL percent-decoding) for SQL Injection, XSS, Path Traversal (`../`, `..\`), Command Injection, and custom regex patterns, returning HTTP `403 Forbidden` JSON responses and raising alerts.
+
+### 5. Real-Time File Integrity Monitoring (FIM)
+- Watches critical system directories and files (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/sudoers`, `/etc/ssh/sshd_config`, `/root/.ssh`, `/var/www`, `/etc/crontab`, `/etc/cron.d`, `/etc/systemd/system`) via `inotify` for create, modify, and delete events.
+
+### 6. Statistical Anomaly Detection, P2P Mesh & Threat Feeds
+- **Zero-Config Anomaly Detection:** Tracks EWMA mean, standard deviation, and Z-score baselines on `events_per_sec` and `events_ingested`.
+- **Decentralized P2P Sharing (`aegis-p2p`):** Uses `libp2p` (TCP, Noise encryption, Yamux, Gossipsub, Kademlia DHT, mDNS, and Ed25519 signature verification) to share threat decisions and banlists across nodes.
+- **Threat Feed Ingestor:** Supports pulling FireHOL, Spamhaus DROP/EDROP, Tor exit nodes, or plain IP/CIDR blocklists when `[threat_feeds]` is configured.
+
+### 7. Self-Contained Web Dashboard (`aegis-ui`) & CLI (`aegisctl`)
+- **Embedded Web UI (`http://127.0.0.1:8080/`):** Zero external CDN dependencies (pure vanilla JS + HiDPI Canvas 2D charts), live WebSocket (`/ws`) telemetry updates, interactive Block/Unblock IP/CIDR modal, rule/alert/decision search & filters, anomaly metric cards, P2P peer inspection, and runtime settings editor.
+- **Prometheus Metrics:** Exposed at `/api/v1/metrics` (and optional standalone listener on `:9090` when free).
 
 ---
 
-## 📦 Crate Structure
+## 🏗️ Workspace & Architecture
 
-```
+```text
 aegiscore/
-├── aegis-common/      # Core data models (SecurityEvent, Alert, Decision, Rules)
-├── aegis-daemon/      # Main daemon: ingestion, detection, enforcement orchestration
-├── aegis-ebpf/        # eBPF/XDP programs + userspace managers
-├── aegis-waf/         # HTTP/WAF module (OWASP CRS, virtual patching)
-├── aegis-p2p/         # libp2p gossip mesh for threat intel sharing
-├── aegis-ui/          # Embedded web dashboard (rust-embed + HTMX/Alpine.js)
-├── aegis-cli/         # aegisctl CLI (status, decisions, rules, explain)
-├── aegis-rules/       # Default rules & parsers (YAML)
-└── build.sh           # Cross-compilation build script
+├── aegis-common/        # Shared event, alert, decision, rule, scenario, and config models
+├── aegis-daemon/        # Main daemon (ingestion, detection, WAF integration, enforcement, REST/WS API)
+├── aegis-ebpf/          # Kernel enforcement manager (nftables/iptables fallback + Aya XDP/BPF scaffolding)
+├── aegis-waf/           # HTTP WAF engine (SQLi, XSS, path traversal, command injection, URL decoding)
+├── aegis-p2p/           # libp2p gossip mesh + Noise + Kademlia + Ed25519 decision sharing
+├── aegis-ui/            # Self-contained embedded Web Dashboard served via rust-embed
+├── aegis-cli/           # aegisctl CLI client binary
+├── aegis-rules/         # Default YAML rules, multi-stage scenarios, and log parser configs
+├── tests/e2e_verify.sh  # Isolated end-to-end verification suite
+├── aegiscore.toml       # Default daemon configuration
+├── aegiscore.service    # Systemd unit file
+├── build.sh             # Multi-architecture release build script
+└── install.sh           # Automated Linux systemd build & install script
 ```
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Quick Start (Linux / systemd)
 
 ### Prerequisites
-
-- **Rust 1.75+** (via `rustup`)
-- **Linux kernel 4.18+** for eBPF/XDP (fallback to nftables/iptables on older kernels)
-- **Clang/LLVM** for eBPF compilation
-- **Optional**: `aarch64-linux-gnu-gcc`, `arm-linux-gnueabihf-gcc` for cross-compilation
-
-### Build
+- **OS:** Linux with `systemd` and `nftables` (or `iptables`)
+- **Toolchain:** Rust toolchain (`rustup` / `cargo`), `git`, `curl`, `build-essential`, `pkg-config`
 
 ```bash
-# Clone and build for native architecture
-git clone https://github.com/aegiscore/aegiscore
+# Ubuntu / Debian / Kali Linux prerequisites
+sudo apt update
+sudo apt install -y git curl build-essential pkg-config nftables
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+```
+
+### Automated Build & Install
+```bash
+git clone https://github.com/saicharan26263/aegiscore.git
 cd aegiscore
-chmod +x build.sh
-./build.sh
-
-# Cross-compile for multiple architectures
-./build.sh -a x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,armv7-unknown-linux-gnueabihf
-
-# Build with all features
-./build.sh -f "ebpf,waf,p2p,ui"
-
-# Debug build
-./build.sh -m debug
+sudo ./install.sh
 ```
 
-### Install
+`install.sh` compiles the release binaries (`aegis-daemon` and `aegisctl`), installs them to `/usr/local/bin/`, copies rules and parsers to `/etc/aegiscore/`, installs `/etc/aegiscore/aegiscore.toml` (preserving existing config unless `--force-config` is passed), and enables/starts `aegiscore.service`.
 
+*(Note: AegisCore's default API/UI listens on `127.0.0.1:8080`. If another service such as CrowdSec is using port `8080`, stop/disable it first or change `api.listen_addr` in `/etc/aegiscore/aegiscore.toml`.)*
+
+### Verify Installation
 ```bash
-# From built artifacts
-sudo tar -xzf target/aegiscore-dist/aegiscore-x86_64-unknown-linux-gnu.tar.gz -C /usr/local/bin/
-sudo cp aegiscore.service /etc/systemd/system/
-sudo cp aegiscore.toml /etc/aegiscore/
-
-# Create user and directories
-sudo useradd -r -s /bin/false aegiscore
-sudo mkdir -p /etc/aegiscore/{rules,parsers} /var/lib/aegiscore /var/log/aegiscore
-sudo chown -R aegiscore:aegiscore /etc/aegiscore /var/lib/aegiscore /var/log/aegiscore
-
-# Install default rules
-cp aegis-rules/rules/*.yaml /etc/aegiscore/rules/
-cp aegis-rules/parsers/*.yaml /etc/aegiscore/parsers/
+sudo systemctl status aegiscore.service --no-pager
+aegisctl status
+aegisctl rules list
+sudo nft list table inet aegiscore
 ```
 
-### Run
-
-```bash
-# Start service
-sudo systemctl daemon-reload
-sudo systemctl enable --now aegiscore
-
-# Check status
-sudo systemctl status aegiscore
-sudo journalctl -u aegiscore -f
-
-# Access dashboard
-open http://127.0.0.1:8080
-```
+Open the Web Dashboard at `http://127.0.0.1:8080/` (or forward it over SSH: `ssh -L 8080:127.0.0.1:8080 user@host`).
 
 ---
 
 ## 🎮 CLI Usage (`aegisctl`)
 
 ```bash
-# System status
+# Daemon status & telemetry
 aegisctl status
-
-# Metrics (Prometheus format)
 aegisctl metrics
-
-# List active blocks
-aegisctl decisions
-
-# Block an IP
-aegisctl block 192.168.1.100 --action drop --reason "Suspicious activity" --duration 3600
-
-# Block a CIDR
-aegisctl block 192.168.1.0/24 --action tarpit
-
-# Remove a block
-aegisctl unblock <decision-id>
-
-# View alerts
-aegisctl alerts --limit 100 --severity high
-
-# View rules
-aegisctl rules --enabled
-
-# View anomalies
 aegisctl anomalies
-
-# View P2P peers
-aegisctl peers
-
-# View config
 aegisctl config
 
-# Dry-run log analysis (explain)
-aegisctl explain --line "Failed password for root from 192.168.1.50 port 22"
+# View rules & security alerts
+aegisctl rules list
+aegisctl alerts list --limit 50 --severity high
 
-# Generate shell completions
-aegisctl completions bash > /etc/bash_completion.d/aegisctl
-aegisctl completions zsh > ~/.zsh/completions/_aegisctl
+# Manage firewall decisions
+aegisctl decisions list
+aegisctl block 198.51.100.42 --action drop --reason "Manual block" --duration 3600
+aegisctl block 203.0.113.0/24 --action tarpit
+aegisctl unblock 198.51.100.42       # Accepts IP, CIDR, UUID prefix, or full UUID
+
+# View P2P cluster peers
+aegisctl peers
+
+# Shell completions
+aegisctl completions bash | sudo tee /etc/bash_completion.d/aegisctl >/dev/null
 ```
 
 ---
 
-## 📝 Configuration
+## 📝 Configuration & Rule Formats
 
-See `aegiscore.toml` for full configuration. Key sections:
+Default config lives at [`aegiscore.toml`](aegiscore.toml) (`/etc/aegiscore/aegiscore.toml`). Key defaults:
+- `mode = "standalone"` (`standalone`, `sensor`, `brain`, `bouncer`)
+- `[api]` / `[ui]` bound to `127.0.0.1:8080`
+- `[enforcement]` configured with `fallback_order = ["nftables", "iptables"]` and safety `allowlist = ["127.0.0.1/32", "::1/128"]`
+- `[ingestion]` tails logs (`nginx`, `apache2`, `auth.log`, `syslog`) and monitors critical FIM paths
 
-```toml
-mode = "standalone"  # standalone, sensor, brain, bouncer
-
-[api]
-listen_addr = "127.0.0.1:8080"
-# auth_token = "secure-token"
-
-[ingestion]
-log_paths = ["/var/log/nginx", "/var/log/auth.log"]
-fim_paths = ["/etc/passwd", "/etc/shadow", "/var/www"]
-network_interfaces = ["eth0"]
-
-[detection]
-rules_dir = "/etc/aegiscore/rules"
-max_buckets = 100000
-enable_anomaly = true
-
-[enforcement]
-ebpf_enabled = true
-fallback_order = ["nftables", "iptables"]
-
-[p2p]
-listen_addr = "/ip4/0.0.0.0/tcp/9000"
-bootstrap_peers = ["/ip4/x.x.x.x/tcp/9000/p2p/12D3KooW..."]
-
-[ui]
-enabled = true
-listen_addr = "127.0.0.1:8080"
-```
-
----
-
-## 📋 Rule Format (YAML)
-
+### Behavioral Rule Example (`aegis-rules/rules/*.yaml`)
 ```yaml
 id: "ssh-bruteforce"
 name: "SSH Brute Force Detection"
-description: "Detects repeated failed SSH login attempts"
+description: "Detects repeated failed SSH login attempts from the same source IP"
 category: "authentication"
 severity: "high"
-capacity: 10              # Max events before trigger
-leak_speed: 0.0167        # Events per second leaked (1/min)
+capacity: 10
+leak_speed: 0.016666666666666666
 group_by:
-  - "source_ip"           # Grouping keys
+  - "source_ip"
 filter:
   type: "and"
   exprs:
@@ -239,176 +162,79 @@ filter:
     - type: "contains"
       field: "message"
       value: "Failed password"
-distinct:                 # Optional: track unique values
-  field: "user_id"
-  threshold: 5
-  window: 300
 actions:
-  - "drop"                # drop, reject, tarpit, challenge, alert, allow
-duration: 3600            # Seconds (0 = permanent)
+  - "drop"
+duration: 3600
 enabled: true
 metadata:
   mitre_technique: "T1110.001"
 ```
 
----
-
-## 🔧 Advanced Features
-
-### eBPF/XDP Wire-Speed Filtering
-
-```bash
-# Check kernel support
-uname -r  # Must be >= 4.18
-
-# Load XDP program (auto-detected by daemon)
-# Attaches to NIC driver, drops packets BEFORE sk_buff allocation
-# ~10M pps per core on modern hardware
-```
-
-### File Integrity Monitoring (FIM)
-
-```toml
-[ingestion]
-fim_paths = [
-    "/etc/passwd", "/etc/shadow", "/etc/sudoers",
-    "/etc/ssh/sshd_config", "/root/.ssh/authorized_keys",
-    "/var/www", "/etc/crontab"
-]
-```
-Uses `fanotify` (modern) with `inotify` fallback. Detects: create, modify, delete, rename, attribute changes.
-
-### Process Execution Monitoring
-
-```bash
-# Hooks into execve via eBPF tracepoints
-# Detects: reverse shells, unauthorized cron jobs, rootkit behavior
-# Captures: pid, ppid, uid, exe, args, env, cwd
-```
-
-### P2P Threat Intelligence
-
-```toml
-[p2p]
-listen_addr = "/ip4/0.0.0.0/tcp/9000"
-bootstrap_peers = ["/ip4/1.2.3.4/tcp/9000/p2p/12D3KooW..."]
-enable_mdns = true
-enable_kad = true
-topic = "aegiscore-threats"
-```
-- Encrypted gossip mesh (Noise + libp2p)
-- Automatic decision sync across fleet
-- No central SaaS dependency
-- Supports community feeds (FireHOL, AbuseIPDB, Spamhaus, Tor exits)
-
-### Anomaly Detection (Zero-Config)
-
-Built-in statistical anomaly detection using EWMA + Z-score:
-- Rolling window baselines (no manual thresholds)
-- Detects spikes in 4xx/5xx, bandwidth, failed logins
-- Configurable sensitivity (`z_score_threshold: 3.0`)
-
----
-
-## 📊 Metrics & Monitoring
-
-Prometheus metrics at `http://127.0.0.1:9090/metrics`:
-
-```
-aegiscore_events_processed_total
-aegiscore_alerts_generated_total
-aegiscore_decisions_active
-aegiscore_ebpf_packets_dropped_total
-aegiscore_waf_requests_blocked_total
-aegiscore_fim_events_total
-aegiscore_process_events_total
-aegiscore_p2p_peers_connected
+### Multi-Stage Scenario Example (`killchain-recon-to-exploit.yaml`)
+```yaml
+id: "killchain-recon-to-exploit"
+name: "Multi-Stage Kill Chain: Recon to Exploit"
+description: "Correlates Stage 1 reconnaissance followed by Stage 2 exploitation within 900 seconds"
+stages:
+  - name: "reconnaissance"
+    rule_id: "port-scan|http-4xx-flood"
+    requires: []
+    window: 900
+  - name: "exploitation"
+    rule_id: "ssh-bruteforce|http-sql-injection|http-xss|reverse-shell-c2|privesc-sudo-tamper"
+    requires: ["reconnaissance"]
+    window: 900
+window: 900
+actions:
+  - "drop"
+duration: 86400
+enabled: true
 ```
 
 ---
 
-## 🏗️ Development
-
-### Running Tests
-
-```bash
-# Unit tests
-cargo test --workspace
-
-# Integration tests (require root for eBPF)
-sudo cargo test --workspace -- --ignored
-```
-
-### Adding Rules
-
-```bash
-# Create rule YAML in /etc/aegiscore/rules/
-# Reload via API or SIGHUP
-curl -X POST http://127.0.0.1:8080/api/v1/rules/reload
-```
-
-### Building eBPF Programs
-
-```bash
-cd aegis-ebpf
-cargo build --target bpfel-unknown-none -Z build-std=core,alloc -Z build-std-features=compiler-builtins-mem
-```
-
----
-
-## 📖 API Reference
+## 📖 REST & WebSocket API Reference
 
 | Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/health` | GET | Health check |
-| `/api/v1/stats` | GET | System statistics |
-| `/api/v1/decisions` | GET | List decisions |
-| `/api/v1/decisions` | POST | Create decision |
-| `/api/v1/decisions/:id` | DELETE | Remove decision |
-| `/api/v1/alerts` | GET | List alerts |
-| `/api/v1/rules` | GET | List rules |
-| `/api/v1/rules` | POST | Create rule |
-| `/api/v1/metrics` | GET | Prometheus metrics |
-| `/api/v1/peers` | GET | List P2P peers |
-| `/api/v1/config` | GET | Get configuration |
-| `/ws` | WS | Real-time updates |
+|---|---|---|
+| `/api/v1/health` | `GET` | Service health check |
+| `/api/v1/stats`, `/api/v1/status` | `GET` | Active blocks, alert totals/categories, `events_processed`, `events_per_sec`, anomalies, WAF blocks, rules, uptime |
+| `/api/v1/decisions` | `GET`, `POST` | List decisions (newest first) or create manual IP/CIDR/target decision |
+| `/api/v1/decisions/:id` | `GET`, `DELETE` | Inspect or remove a decision (clears `nftables` entry & bucket cooldown) |
+| `/api/v1/alerts` | `GET` | List generated security alerts (newest first) |
+| `/api/v1/rules` | `GET`, `POST` | List loaded behavioral rules + multi-stage scenarios, or add a rule |
+| `/api/v1/rules/:id` | `GET`, `DELETE` | Inspect or remove a rule/scenario |
+| `/api/v1/anomalies` | `GET` | Statistical baseline & Z-score metrics |
+| `/api/v1/metrics` | `GET` | Prometheus exposition metrics (`text/plain; version=0.0.4`) |
+| `/api/v1/peers` | `GET` | Connected `libp2p` mesh peers |
+| `/api/v1/config` | `GET`, `PUT` | View or update runtime daemon configuration |
+| `/waf`, `/waf/*path` | `ANY` | Inline HTTP WAF inspection endpoint (`403` on match, `200` when clean) |
+| `/ws` | `WS` | Real-time 1-second JSON telemetry stream |
 
 ---
 
-## 🛡️ Security Considerations
+## 🧪 Testing & Verification
 
-- **Least Privilege**: Runs as non-root user `aegiscore` with minimal capabilities (`CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_BPF`, `CAP_PERFMON`)
-- **Systemd Hardening**: `ProtectSystem=strict`, `NoNewPrivileges=yes`, `MemoryDenyWriteExecute=yes`
-- **eBPF Safety**: All BPF programs verified by kernel verifier; no arbitrary code execution
-- **P2P Encryption**: All mesh traffic encrypted via Noise protocol
-- **Audit Trail**: All decisions logged with full context
+```bash
+# Workspace compile check (0 warnings) & unit/integration tests
+cargo check --workspace --all-targets
+cargo test --workspace
+
+# Live isolated E2E attack suite (API, Web UI, SSH brute-force, WAF 403, FIM, block/unblock)
+./tests/e2e_verify.sh
+```
 
 ---
 
-## 🤝 Contributing
+## 🛡️ Security & Current Implementation Scope
 
-1. Fork the repository
-2. Create a feature branch
-3. Add tests for new functionality
-4. Ensure `cargo test --workspace` passes
-5. Submit PR with detailed description
+- **Systemd Service Model ([`aegiscore.service`](aegiscore.service)):** Runs with `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=/var/lib/aegiscore /var/log/aegiscore /etc/aegiscore`, `NoNewPrivileges=yes`, `MemoryDenyWriteExecute=yes`, and scoped capabilities (`CAP_NET_ADMIN`, `CAP_NET_RAW`, `CAP_SYS_RESOURCE`, `CAP_BPF`, `CAP_PERFMON`, `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH`, `CAP_CHOWN`, `CAP_FOWNER`) so the daemon can manage kernel `nftables` sets and inspect privileged logs (`/var/log/apache2`, `/etc/shadow`, `/root/.ssh`).
+- **Implementation Notes / Roadmap:**
+  - Precompiled eBPF/XDP ELF bytecode (`OUT_DIR`) is not bundled during standard Cargo builds; `EbpfManager` automatically delegates network blocking to kernel `nftables`/`iptables` via `FallbackManager`.
+  - Systemd journal collection (`sd-journal`), syslog UDP/TCP sockets, Docker/containerd log collectors, `aegisctl explain`, and external Nginx/Cloudflare HTTP bouncer clients are currently scaffolded stubs.
 
 ---
 
 ## 📄 License
 
-MIT OR Apache-2.0
-
----
-
-## 🙏 Acknowledgments
-
-- **CrowdSec** — Inspiration for behavioral detection architecture
-- **aya-rs** — Excellent eBPF framework for Rust
-- **libp2p** — P2P networking stack
-- **OWASP CRS** — Web application attack signatures
-- **Rust Community** — For making systems programming safe and fast
-
----
-
-**AegisCore** — *Your infrastructure's immune system.* 🛡️
+Dual-licensed under **MIT OR Apache-2.0**.
