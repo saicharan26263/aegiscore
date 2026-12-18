@@ -223,7 +223,6 @@ struct ApiResponse {
     decisions: Option<Vec<Decision>>,
     alerts: Option<Vec<AlertResponse>>,
     rules: Option<Vec<RuleResponse>>,
-    stats: Option<StatsResponse>,
     peers: Option<Vec<PeerResponse>>,
     config: Option<ConfigResponse>,
     anomaly_metrics: Option<HashMap<String, AnomalyMetric>>,
@@ -734,4 +733,25 @@ fn output_table_or_json<T: Tabled + Serialize>(items: &[T], format: OutputFormat
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anomalies_response_deserializes() {
+        let json = r#"{
+            "anomaly_metrics": {
+                "events_per_sec": {"mean": 2.24, "stddev": 3.72, "z_score": 0.21}
+            },
+            "metrics": {
+                "events_per_sec": {"mean": 2.24, "stddev": 3.72, "z_score": 0.21}
+            },
+            "stats": {"alerts_generated": 0, "anomalies_detected": 0, "metrics_tracked": 2}
+        }"#;
+        let parsed: ApiResponse = serde_json::from_str(json).expect("decode anomalies payload");
+        let metrics = parsed.anomaly_metrics.expect("anomaly_metrics present");
+        assert!(metrics.contains_key("events_per_sec"));
+    }
 }

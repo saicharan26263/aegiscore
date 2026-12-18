@@ -22,6 +22,18 @@ static IPV4_REGEX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").expect("valid IPv4 regex"));
 static IPV6_REGEX: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b").expect("valid IPv6 regex"));
+static SSH_USER_REGEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:Failed (?:password|publickey) for (?:invalid user )?|Invalid user )(?P<user>\S+)\s+from\b")
+        .expect("valid SSH user regex")
+});
+static PAM_USER_REGEX: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\buser=(?P<user>[a-zA-Z0-9._-]+)").expect("valid PAM user regex"));
+static SUDO_USER_REGEX: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)sudo:\s+(?P<user>[a-zA-Z0-9._-]+)\s+:").expect("valid sudo user regex"));
+static HTTP_ACCESS_REGEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#""(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\s+(\S+)\s+HTTP/[0-9.]+"\s+(\d{3})\b"#)
+        .expect("valid HTTP access regex")
+});
 
 pub struct IngestionManager {
     config: IngestionConfig,
@@ -239,12 +251,28 @@ impl IngestionManager {
             enrichment: None,
         };
 
-        // Try to extract IP addresses
+        // Try to extract IP addresses, user IDs, and HTTP access fields
         if let Some(ip) = Self::extract_first_ip(line) {
             event.extracted.source_ip = Some(ip);
         }
+        if let Some(caps) = SSH_USER_REGEX
+            .captures(line)
+            .or_else(|| SUDO_USER_REGEX.captures(line))
+            .or_else(|| PAM_USER_REGEX.captures(line))
+        {
+            if let Some(user) = caps.name("user") {
+                event.extracted.user_id = Some(user.as_str().to_string());
+            }
+        }
+        if let Some(caps) = HTTP_ACCESS_REGEX.captures(line) {
+            event.extracted.method = caps.get(1).map(|m| m.as_str().to_string());
+            event.extracted.path = caps.get(2).map(|m| m.as_str().to_string());
+            if let Some(code) = caps.get(3).and_then(|m| m.as_str().parse::<u16>().ok()) {
+                event.extracted.status_code = Some(code);
+            }
+        }
 
-        // Try to categorize based on path
+        // Try to categorize based on path and recognizable syslog facility prefixes
         let path_str = path.to_string_lossy();
         event.category = if path_str.contains("auth") || path_str.contains("secure") {
             EventCategory::Authentication
@@ -252,6 +280,10 @@ impl IngestionManager {
             EventCategory::WebAttack
         } else if path_str.contains("firewall") || path_str.contains("iptables") {
             EventCategory::NetworkConnection
+        } else if line.contains("sshd[") || line.contains("sudo:") || line.contains("pam_unix(") {
+            EventCategory::Authentication
+        } else if event.extracted.status_code.is_some() {
+            EventCategory::WebAttack
         } else {
             EventCategory::Unknown
         };

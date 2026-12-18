@@ -1,0 +1,32 @@
+id: "reverse-shell-c2"
+name: "Reverse Shell & C2 Dropper Detection"
+description: "Immediately triggers on reverse shell, socket backdoor, or pipe-to-shell dropper patterns across logs, processes, and HTTP payloads"
+category: "command_and_control"
+severity: "critical"
+capacity: 1
+leak_speed: 0.001
+group_by:
+  - "source_ip"
+filter:
+  type: "or"
+  exprs:
+    - type: "regex"
+      field: "message"
+      pattern: "(?i)(/dev/tcp/|bash\\s+-i|nc\\s+-[a-z]*e|python[23]?\\s+-c.*socket|curl\\s+.*\\|\\s*(ba)?sh|wget\\s+.*\\|\\s*(ba)?sh|mkfifo\\s+/tmp/)"
+    - type: "regex"
+      field: "body"
+      pattern: "(?i)(/dev/tcp/|bash\\s+-i|nc\\s+-[a-z]*e|python[23]?\\s+-c.*socket|curl\\s+.*\\|\\s*(ba)?sh|wget\\s+.*\\|\\s*(ba)?sh|mkfifo\\s+/tmp/)"
+    - type: "regex"
+      field: "uri"
+      pattern: "(?i)(/dev/tcp/|bash\\s+-i|nc\\s+-[a-z]*e|python[23]?\\s+-c.*socket|curl\\s+.*\\|\\s*(ba)?sh|wget\\s+.*\\|\\s*(ba)?sh|mkfifo\\s+/tmp/)"
+distinct: null
+stages: null
+actions:
+  - "drop"
+duration: 86400
+enabled: true
+metadata:
+  mitre_tactic: "TA0002"
+  mitre_technique: "T1059"
+  references:
+    - "https://attack.mitre.org/techniques/T1059/"

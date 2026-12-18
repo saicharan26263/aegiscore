@@ -16,8 +16,8 @@ pub struct EnforcementManager {
     config: aegis_common::EnforcementConfig,
     allowlist: Arc<Vec<IpNet>>,
     decision_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Decision>>>,
-    remove_tx: mpsc::Sender<uuid::Uuid>,
-    remove_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<uuid::Uuid>>>,
+    remove_tx: mpsc::Sender<Decision>,
+    remove_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Decision>>>,
     active_decisions: Arc<DashMap<uuid::Uuid, Decision>>,
     fallback_manager: Arc<FallbackManager>,
     shutdown_tx: tokio::sync::broadcast::Sender<()>,
@@ -58,7 +58,7 @@ impl EnforcementManager {
         self.active_decisions.clone()
     }
 
-    pub fn removal_sender(&self) -> mpsc::Sender<uuid::Uuid> {
+    pub fn removal_sender(&self) -> mpsc::Sender<Decision> {
         self.remove_tx.clone()
     }
 
@@ -81,9 +81,17 @@ impl EnforcementManager {
                             error!("Failed to enforce decision: {}", e);
                         }
                     }
-                    Some(id) = remove_rx.recv() => {
-                        if let Some((_, decision)) = active_decisions.remove(&id) {
-                            info!("Removing enforcement for decision {}", id);
+                    Some(decision) = remove_rx.recv() => {
+                        active_decisions.remove(&decision.id);
+                        if matches!(decision.action, DecisionAction::Allow | DecisionAction::Alert) {
+                            continue;
+                        }
+                        let still_enforced = active_decisions.iter().any(|entry| {
+                            entry.value().target == decision.target
+                                && !matches!(entry.value().action, DecisionAction::Allow | DecisionAction::Alert)
+                        });
+                        if !still_enforced {
+                            info!("Removing enforcement for decision {} ({:?})", decision.id, decision.target);
                             let _ = fallback_manager.remove_decision(&decision).await;
                         }
                     }

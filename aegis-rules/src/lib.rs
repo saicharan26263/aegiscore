@@ -1,7 +1,10 @@
 //! AegisCore Default Rules and Parsers
 //! Provides built-in behavioral rules and log parsers
 
-use aegis_common::{BehavioralRule, FilterExpression, GroupByKey, Severity, EventCategory, ParserConfig, ParserPattern};
+use aegis_common::{
+    BehavioralRule, EventCategory, FilterExpression, GroupByKey, ParserConfig, ParserPattern,
+    Severity,
+};
 use std::collections::HashMap;
 
 /// Get all built-in behavioral rules
@@ -251,22 +254,39 @@ if let Some(uri) = extracted.get("uri") {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aegis_common::ScenarioConfig;
 
     #[test]
     fn all_yaml_rules_deserialize() {
         let rules_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rules");
-        let mut count = 0;
+        let mut rule_count = 0;
+        let mut scenario_count = 0;
         for entry in std::fs::read_dir(&rules_dir).expect("read rules dir") {
             let path = entry.expect("dir entry").path();
             if path.extension().and_then(|s| s.to_str()) == Some("yaml") {
                 let content = std::fs::read_to_string(&path).expect("read rule");
-                let rule: BehavioralRule = serde_yaml::from_str(&content)
-                    .unwrap_or_else(|e| panic!("failed parsing {:?}: {}", path, e));
-                assert!(!rule.id.is_empty());
-                count += 1;
+                let raw: serde_yaml::Value = serde_yaml::from_str(&content)
+                    .unwrap_or_else(|e| panic!("invalid YAML {:?}: {}", path, e));
+                let is_scenario = raw
+                    .get("stages")
+                    .map_or(false, |v| !v.is_null())
+                    && raw.get("filter").is_none();
+                if is_scenario {
+                    let scenario: ScenarioConfig = serde_yaml::from_str(&content)
+                        .unwrap_or_else(|e| panic!("failed parsing scenario {:?}: {}", path, e));
+                    assert!(!scenario.id.is_empty());
+                    assert!(!scenario.stages.is_empty());
+                    scenario_count += 1;
+                } else {
+                    let rule: BehavioralRule = serde_yaml::from_str(&content)
+                        .unwrap_or_else(|e| panic!("failed parsing rule {:?}: {}", path, e));
+                    assert!(!rule.id.is_empty());
+                    rule_count += 1;
+                }
             }
         }
-        assert!(count >= 5, "expected at least 5 YAML rule files");
+        assert!(rule_count >= 9, "expected at least 9 YAML behavioral rules");
+        assert!(scenario_count >= 1, "expected at least 1 YAML multi-stage scenario");
     }
 
     #[test]

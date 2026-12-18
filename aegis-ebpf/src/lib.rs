@@ -349,7 +349,7 @@ impl NftablesBackend {
         };
 
         let cmd = format!(
-            "nft delete element inet {} {} {{ {} }}",
+            "nft delete element inet {} {} {{ {} }} 2>/dev/null || true",
             self.table_name, set_name, elem
         );
         let _ = std::process::Command::new("sh").arg("-c").arg(&cmd).status();

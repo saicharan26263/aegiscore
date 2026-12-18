@@ -1,0 +1,29 @@
+id: "persistence-implant"
+name: "Host Persistence Implant Detection"
+description: "Detects File Integrity changes in cron schedules, systemd unit definitions, or root SSH keys indicative of host persistence"
+category: "file_modification"
+severity: "high"
+capacity: 1
+leak_speed: 0.016666666666666666
+group_by:
+  - "path"
+filter:
+  type: "and"
+  exprs:
+    - type: "category"
+      value: "file_modification"
+    - type: "regex"
+      field: "path"
+      pattern: "^(/etc/crontab$|/etc/cron\\.d(/|$)|/etc/systemd/system(/|$)|/root/\\.ssh(/|$))"
+distinct: null
+stages: null
+actions:
+  - "alert"
+duration: null
+enabled: true
+metadata:
+  mitre_tactic: "TA0003"
+  mitre_technique: "T1053.003"
+  references:
+    - "https://attack.mitre.org/techniques/T1053/003/"
+    - "https://attack.mitre.org/techniques/T1543/002/"

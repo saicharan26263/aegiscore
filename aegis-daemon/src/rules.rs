@@ -1,10 +1,17 @@
 //! Rule loading utilities
 
-use aegis_common::{BehavioralRule, FilterExpression, GroupByKey, Severity, EventCategory};
+use aegis_common::{
+    BehavioralRule, EventCategory, FilterExpression, GroupByKey, ScenarioConfig, Severity,
+};
 use super::detection::DetectionEngine;
 use anyhow::{Context, Result};
 use std::path::Path;
 use tracing::{info, warn};
+
+pub enum LoadedDefinition {
+    Rule(BehavioralRule),
+    Scenario(ScenarioConfig),
+}
 
 pub async fn load_rules(rules_dir: &str, engine: &DetectionEngine) -> Result<()> {
     let path = Path::new(rules_dir);
@@ -13,31 +20,54 @@ pub async fn load_rules(rules_dir: &str, engine: &DetectionEngine) -> Result<()>
         create_default_rules(path).await?;
     }
 
-    let mut count = 0;
+    let mut rule_count = 0;
+    let mut scenario_count = 0;
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("yaml") 
-            || path.extension().and_then(|s| s.to_str()) == Some("yml") {
-            match load_rule_file(&path) {
-                Ok(rule) => {
+        if path.extension().and_then(|s| s.to_str()) == Some("yaml")
+            || path.extension().and_then(|s| s.to_str()) == Some("yml")
+        {
+            match load_rule_or_scenario_file(&path) {
+                Ok(LoadedDefinition::Rule(rule)) => {
                     engine.add_rule(rule);
-                    count += 1;
+                    rule_count += 1;
+                }
+                Ok(LoadedDefinition::Scenario(scenario)) => {
+                    engine.add_scenario(scenario);
+                    scenario_count += 1;
                 }
                 Err(e) => warn!("Failed to load rule from {:?}: {:#}", path, e),
             }
         }
     }
 
-    info!("Loaded {} rules from {}", count, rules_dir);
+    info!(
+        "Loaded {} rules and {} scenarios from {}",
+        rule_count, scenario_count, rules_dir
+    );
     Ok(())
 }
 
-fn load_rule_file(path: &Path) -> Result<BehavioralRule> {
+pub fn load_rule_or_scenario_file(path: &Path) -> Result<LoadedDefinition> {
     let content = std::fs::read_to_string(path)?;
-    let rule: BehavioralRule = serde_yaml::from_str(&content)
-        .with_context(|| format!("Failed to parse rule file {:?}", path))?;
-    Ok(rule)
+    let raw: serde_yaml::Value = serde_yaml::from_str(&content)
+        .with_context(|| format!("Failed to parse YAML file {:?}", path))?;
+
+    let is_scenario = raw
+        .get("stages")
+        .map_or(false, |v| !v.is_null())
+        && raw.get("filter").is_none();
+
+    if is_scenario {
+        let scenario: ScenarioConfig = serde_yaml::from_str(&content)
+            .with_context(|| format!("Failed to parse scenario file {:?}", path))?;
+        Ok(LoadedDefinition::Scenario(scenario))
+    } else {
+        let rule: BehavioralRule = serde_yaml::from_str(&content)
+            .with_context(|| format!("Failed to parse rule file {:?}", path))?;
+        Ok(LoadedDefinition::Rule(rule))
+    }
 }
 
 async fn create_default_rules(rules_dir: &Path) -> Result<()> {

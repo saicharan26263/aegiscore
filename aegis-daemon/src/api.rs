@@ -60,7 +60,7 @@ pub struct ApiState {
     pub stats: Arc<ApiStats>,
     pub alert_tx: mpsc::Sender<Alert>,
     pub decision_tx: mpsc::Sender<Decision>,
-    pub remove_decision_tx: mpsc::Sender<Uuid>,
+    pub remove_decision_tx: mpsc::Sender<Decision>,
     pub metrics_handle: Option<PrometheusHandle>,
     #[cfg(feature = "p2p")]
     pub p2p_manager: Option<Arc<aegis_p2p::P2pManager>>,
@@ -355,8 +355,10 @@ async fn get_stats(State(state): State<ApiState>) -> impl IntoResponse {
     let anomaly_stats = state.anomaly_engine.stats();
     let waf_stats = state.waf_manager.stats();
     let rules = state.detection_engine.list_rules();
-    let rules_total = rules.len();
-    let rules_enabled = rules.iter().filter(|r| r.enabled).count();
+    let scenarios = state.detection_engine.list_scenarios();
+    let rules_total = rules.len() + scenarios.len();
+    let rules_enabled = rules.iter().filter(|r| r.enabled).count()
+        + scenarios.iter().filter(|s| s.enabled).count();
     let events_per_sec =
         state.stats.events_per_sec_x100.load(std::sync::atomic::Ordering::Relaxed) as f64 / 100.0;
     let uptime_secs = (chrono::Utc::now() - state.stats.started_at)
@@ -458,9 +460,9 @@ async fn get_decision(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Re
 }
 
 async fn delete_decision(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Result<impl IntoResponse, (StatusCode, String)> {
-    if state.decisions.contains_key(&id) {
-        let _ = state.remove_decision_tx.send(id).await;
-        state.decisions.remove(&id);
+    if let Some((_, decision)) = state.decisions.remove(&id) {
+        state.detection_engine.clear_target_cooldown(&decision.target);
+        let _ = state.remove_decision_tx.send(decision).await;
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err((StatusCode::NOT_FOUND, "Decision not found".to_string()))
@@ -483,9 +485,9 @@ struct RuleQuery {
 }
 
 async fn list_rules(State(state): State<ApiState>, Query(query): Query<RuleQuery>) -> impl IntoResponse {
-    let mut raw_rules = state.detection_engine.list_rules();
-    raw_rules.sort_by(|a, b| a.id.cmp(&b.id));
-    let rules: Vec<serde_json::Value> = raw_rules
+    let mut rules: Vec<serde_json::Value> = state
+        .detection_engine
+        .list_rules()
         .into_iter()
         .filter(|r| query.enabled.map_or(true, |en| r.enabled == en))
         .filter(|r| {
@@ -531,6 +533,48 @@ async fn list_rules(State(state): State<ApiState>, Query(query): Query<RuleQuery
         })
         .collect();
 
+    for s in state.detection_engine.list_scenarios() {
+        if !query.enabled.map_or(true, |en| s.enabled == en) {
+            continue;
+        }
+        if !query
+            .category
+            .as_ref()
+            .map_or(true, |cat| "scenario".eq_ignore_ascii_case(cat))
+        {
+            continue;
+        }
+        let actions: Vec<String> = s
+            .actions
+            .iter()
+            .map(|a| {
+                serde_json::to_value(a)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| format!("{:?}", a).to_lowercase())
+            })
+            .collect();
+        rules.push(serde_json::json!({
+            "id": s.id,
+            "name": s.name,
+            "description": s.description,
+            "category": "scenario",
+            "severity": "critical",
+            "capacity": s.stages.len() as u64,
+            "leak_speed": 0.0,
+            "duration": s.duration,
+            "actions": actions,
+            "enabled": s.enabled,
+        }));
+    }
+
+    rules.sort_by(|a, b| {
+        a.get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .cmp(b.get("id").and_then(|v| v.as_str()).unwrap_or(""))
+    });
+
     Json(serde_json::json!({
         "rules": rules,
         "total": rules.len(),
@@ -555,13 +599,27 @@ async fn get_rule(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    state
+    if let Some(rule) = state
         .detection_engine
         .list_rules()
         .into_iter()
         .find(|r| r.id == id)
-        .map(Json)
-        .ok_or((StatusCode::NOT_FOUND, "Rule not found".to_string()))
+    {
+        return Ok(Json(serde_json::to_value(rule).map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        })?));
+    }
+    if let Some(scenario) = state
+        .detection_engine
+        .list_scenarios()
+        .into_iter()
+        .find(|s| s.id == id)
+    {
+        return Ok(Json(serde_json::to_value(scenario).map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        })?));
+    }
+    Err((StatusCode::NOT_FOUND, "Rule not found".to_string()))
 }
 
 async fn delete_rule(State(state): State<ApiState>, Path(id): Path<String>) -> impl IntoResponse {
@@ -953,6 +1011,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+        let created_json: serde_json::Value = created.json().await.unwrap();
+        let created_id = created_json["id"].as_str().unwrap().to_string();
         assert_eq!(state.decisions.len(), 1);
 
         let stats: serde_json::Value = client
@@ -967,6 +1027,14 @@ mod tests {
         assert!(stats["alerts_last_hour"].is_number());
         assert!(stats["events_per_sec"].is_number());
         assert!(stats["anomalies_detected"].is_number());
+
+        let deleted = client
+            .delete(format!("{}/api/v1/decisions/{}", base_url, created_id))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(deleted.status(), reqwest::StatusCode::NO_CONTENT);
+        assert_eq!(state.decisions.len(), 0);
 
         // PUT /api/v1/config updates runtime config cleanly
         let updated_cfg: serde_json::Value = client

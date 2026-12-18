@@ -19,11 +19,12 @@ fim_paths = [
     "/etc/group",
     "/etc/sudoers",
     "/etc/ssh/sshd_config",
-    "/root/.ssh/authorized_keys",
+    "/root/.ssh",
     "/home/*/.ssh/authorized_keys",
     "/var/www",
     "/etc/crontab",
     "/etc/cron.d",
+    "/etc/systemd/system",
 ]
 network_interfaces = []  # Empty = auto-detect
 docker = true

@@ -1,0 +1,40 @@
+id: "privesc-sudo-tamper"
+name: "Privilege Escalation & Sensitive Account Tampering"
+description: "Detects sudo privilege escalation failures and unauthorized File Integrity changes to /etc/sudoers, /etc/passwd, /etc/shadow, or authorized_keys"
+category: "privilege_escalation"
+severity: "critical"
+capacity: 1
+leak_speed: 0.016666666666666666
+group_by:
+  - "user_id"
+  - "path"
+  - "source_ip"
+filter:
+  type: "or"
+  exprs:
+    - type: "and"
+      exprs:
+        - type: "category"
+          value: "authentication"
+        - type: "regex"
+          field: "message"
+          pattern: "(?i)(sudo.*(authentication failure|incorrect password attempts|user NOT in sudoers)|incorrect password attempts|user NOT in sudoers)"
+    - type: "and"
+      exprs:
+        - type: "category"
+          value: "file_modification"
+        - type: "regex"
+          field: "path"
+          pattern: "(/etc/sudoers(/|$)|/etc/passwd$|/etc/shadow$|authorized_keys$)"
+distinct: null
+stages: null
+actions:
+  - "drop"
+duration: 3600
+enabled: true
+metadata:
+  mitre_tactic: "TA0004"
+  mitre_technique: "T1548, T1098"
+  references:
+    - "https://attack.mitre.org/techniques/T1548/"
+    - "https://attack.mitre.org/techniques/T1098/"
