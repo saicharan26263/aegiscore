@@ -738,6 +738,7 @@
                 <h3 class="card-title">P2P Cluster Peers</h3>
                 <span class="badge badge-neutral" id="peersP2pStatusBadge">Standalone</span>
             </div>
+            <div id="localPeerInfo" style="padding: 14px 20px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text-secondary);"></div>
             <div class="table-container">
                 <table>
                     <thead>
@@ -853,6 +854,8 @@
         rules: [],
         anomalies: { metrics: {}, stats: { alerts_generated: 0, anomalies_detected: 0, metrics_tracked: 0 } },
         peers: [],
+        localPeer: null,
+        p2pStats: null,
         config: { mode: 'standalone', api: { listen_addr: '127.0.0.1:8080' }, enforcement: { ebpf_enabled: true }, p2p_enabled: false },
         wsConnected: false,
         apiHealthy: false,
@@ -1036,7 +1039,11 @@
             fetchJson('/alerts').then((d) => { state.alerts = Array.isArray(d.alerts) ? d.alerts : []; }),
             fetchJson('/rules').then((d) => { state.rules = Array.isArray(d.rules) ? d.rules : []; }),
             fetchJson('/anomalies').then((d) => { state.anomalies = d || {}; }),
-            fetchJson('/peers').then((d) => { state.peers = Array.isArray(d.peers) ? d.peers : []; }),
+            fetchJson('/peers').then((d) => {
+                state.peers = Array.isArray(d.peers) ? d.peers : [];
+                state.localPeer = d && d.local_peer ? d.local_peer : null;
+                state.p2pStats = d && d.stats ? d.stats : null;
+            }),
             fetchJson('/config').then((d) => {
                 if (d && !state.configDirty) {
                     state.config = d;
@@ -1301,7 +1308,19 @@
         const p2pBadge = $('peersP2pStatusBadge');
         const enabled = Boolean(state.config && state.config.p2p_enabled);
         p2pBadge.className = 'badge ' + (enabled ? 'badge-success' : 'badge-neutral');
-        p2pBadge.textContent = enabled ? 'P2P Active' : 'P2P Disabled';
+        p2pBadge.textContent = enabled ? ('P2P Active (' + state.peers.length + ' connected)') : 'P2P Disabled';
+
+        const localBox = $('localPeerInfo');
+        if (state.localPeer && state.localPeer.peer_id) {
+            const addrs = (state.localPeer.listen_addrs || []).join(' , ') || '-';
+            const st = state.p2pStats || {};
+            localBox.innerHTML =
+                '<div><strong>Local Peer ID:</strong> <code>' + esc(state.localPeer.peer_id) + '</code> · <strong>Topic:</strong> <code>' + esc(state.localPeer.topic || 'aegiscore-threats') + '</code></div>' +
+                '<div style="margin-top:4px;"><strong>Listen Multiaddrs:</strong> <code>' + esc(addrs) + '</code></div>' +
+                '<div style="margin-top:4px;"><strong>Mesh Stats:</strong> Sent ' + esc(st.decisions_sent ?? 0) + ' · Received ' + esc(st.decisions_received ?? 0) + ' · Verified ' + esc(st.messages_verified ?? 0) + ' · Rejected ' + esc(st.messages_rejected ?? 0) + '</div>';
+        } else {
+            localBox.textContent = enabled ? 'Initializing local libp2p node...' : 'P2P disabled in configuration';
+        }
 
         const tbody = $('peersBody');
         if (state.peers.length === 0) {

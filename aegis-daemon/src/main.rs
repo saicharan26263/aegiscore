@@ -257,19 +257,38 @@ impl Daemon {
         // Create P2P manager if configured
         #[cfg(feature = "p2p")]
         let p2p_manager = if let Some(p2p_cfg) = &config.p2p {
-            let manager = P2pManager::new(
-                LibP2pConfig {
-                    listen_addr: p2p_cfg.listen_addr.clone(),
-                    bootstrap_peers: p2p_cfg.bootstrap_peers.clone(),
-                    enable_mdns: p2p_cfg.enable_mdns,
-                    enable_kad: p2p_cfg.enable_kad,
-                    topic: p2p_cfg.topic.clone(),
-                    private_key: p2p_cfg.private_key.clone(),
-                    verification_timeout_secs: 300,
-                },
-                decision_tx.clone(),
-            )
-            .await?;
+            let build_p2p_cfg = |key_file: Option<String>| LibP2pConfig {
+                listen_addr: p2p_cfg.listen_addr.clone(),
+                bootstrap_peers: p2p_cfg.bootstrap_peers.clone(),
+                enable_mdns: p2p_cfg.enable_mdns,
+                enable_kad: p2p_cfg.enable_kad,
+                topic: p2p_cfg.topic.clone(),
+                private_key: p2p_cfg.private_key.clone(),
+                trusted_peers: p2p_cfg.trusted_peers.clone(),
+                key_file,
+                verification_timeout_secs: 300,
+            };
+            let manager = if p2p_cfg.key_file.is_some() || p2p_cfg.private_key.is_some() {
+                P2pManager::new(build_p2p_cfg(p2p_cfg.key_file.clone()), decision_tx.clone()).await?
+            } else if std::path::Path::new("/var/lib/aegiscore").is_dir() {
+                match P2pManager::new(
+                    build_p2p_cfg(Some("/var/lib/aegiscore/p2p.key".to_string())),
+                    decision_tx.clone(),
+                )
+                .await
+                {
+                    Ok(m) => m,
+                    Err(e) => {
+                        warn!(
+                            "Could not persist default P2P key in /var/lib/aegiscore/p2p.key ({}); using ephemeral identity",
+                            e
+                        );
+                        P2pManager::new(build_p2p_cfg(None), decision_tx.clone()).await?
+                    }
+                }
+            } else {
+                P2pManager::new(build_p2p_cfg(None), decision_tx.clone()).await?
+            };
             Some(Arc::new(manager))
         } else {
             None

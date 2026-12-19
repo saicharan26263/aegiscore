@@ -832,6 +832,10 @@ pub struct P2pConfig {
     pub enable_kad: bool,
     pub topic: String,
     pub private_key: Option<String>,
+    #[serde(default)]
+    pub trusted_peers: Vec<String>,
+    #[serde(default)]
+    pub key_file: Option<String>,
 }
 
 /// UI configuration

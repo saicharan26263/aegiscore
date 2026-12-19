@@ -674,10 +674,20 @@ async fn list_peers(State(state): State<ApiState>) -> impl IntoResponse {
     #[cfg(feature = "p2p")]
     if let Some(p2p) = &state.p2p_manager {
         let peers = p2p.get_peer_info().await;
-        return Json(serde_json::json!({ "peers": peers }));
+        let listen_addrs = p2p.listen_addrs().await;
+        let stats = p2p.get_stats().await;
+        return Json(serde_json::json!({
+            "peers": peers,
+            "local_peer": {
+                "peer_id": p2p.local_peer_id().to_string(),
+                "listen_addrs": listen_addrs,
+                "topic": p2p.topic(),
+            },
+            "stats": stats,
+        }));
     }
     let _ = &state;
-    Json(serde_json::json!({"peers": []}))
+    Json(serde_json::json!({"peers": [], "local_peer": serde_json::Value::Null}))
 }
 
 fn config_response_json(cfg: &RuntimeConfig) -> serde_json::Value {

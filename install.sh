@@ -40,10 +40,6 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 find_cargo_bin() {
-    if command -v cargo >/dev/null 2>&1; then
-        command -v cargo
-        return 0
-    fi
     if [[ -n "${SUDO_USER:-}" ]]; then
         local user_home
         user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6 || true)"
@@ -56,6 +52,10 @@ find_cargo_bin() {
         echo "/root/.cargo/bin/cargo"
         return 0
     fi
+    if command -v cargo >/dev/null 2>&1; then
+        command -v cargo
+        return 0
+    fi
     return 1
 }
 
@@ -65,7 +65,15 @@ if [[ "${SKIP_BUILD}" != "true" ]]; then
         echo "ERROR: Rust/Cargo not found. Install Rust first: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" >&2
         exit 1
     fi
-    echo "==> Building release binaries via ${CARGO_BIN}..."
+    CARGO_VER="$("${CARGO_BIN}" --version | awk '{print $2}')"
+    CARGO_MINOR="$(echo "${CARGO_VER}" | cut -d. -f2 || echo 0)"
+    CARGO_MAJOR="$(echo "${CARGO_VER}" | cut -d. -f1 || echo 0)"
+    if [[ "${CARGO_MAJOR}" -eq 1 && "${CARGO_MINOR}" -lt 78 ]]; then
+        echo "ERROR: Cargo ${CARGO_VER} at ${CARGO_BIN} is too old (requires >= 1.78 for Cargo.lock v4)." >&2
+        echo "Install/update modern Rust via rustup: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" >&2
+        exit 1
+    fi
+    echo "==> Building release binaries via ${CARGO_BIN} (${CARGO_VER})..."
     CARGO_DIR="$(dirname "${CARGO_BIN}")"
     if [[ -n "${SUDO_USER:-}" ]] && [[ "${CARGO_DIR}" != "/root/.cargo/bin" ]] && [[ -w "${ROOT_DIR}" ]]; then
         sudo -u "${SUDO_USER}" env "PATH=${CARGO_DIR}:${PATH}" bash -c "cd '${ROOT_DIR}' && cargo build --workspace --release"

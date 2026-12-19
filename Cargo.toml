@@ -11,13 +11,6 @@ members = [
     "aegis-rules",
 ]
 
-[workspace.package]
-version = "0.1.0"
-edition = "2021"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/saicharan26263/aegiscore"
-description = "Next-generation open-source IDS/IPS/WAF/EDR engine"
-
 [workspace.dependencies]
 # Core async runtime
 tokio = { version = "1.38", features = ["full", "tracing"] }
@@ -29,13 +22,11 @@ thiserror = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
-toml = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.7", features = ["v4", "v7", "serde"] }
 
 # Configuration
 config = "0.14"
-figment = { version = "0.10", features = ["toml", "yaml", "serde_json"] }
 
 # Networking & HTTP
 axum = "0.7"
@@ -76,15 +67,10 @@ lz4 = "1.28"
 zstd = "0.13"
 
 # Cryptography
-ring = "0.17"
 x25519-dalek = "2.0"
 ed25519-dalek = "2.0"
-sha2 = "0.10"
 blake3 = "1.5"
 rand = "0.8"
-
-# Encoding
-base64 = "0.21"
 
 # Utilities
 dashmap = "5.5"
@@ -99,12 +85,7 @@ lazy_static = "1.4"
 regex = "1.10"
 ahash = "0.8"
 
-# Testing
-tempfile = "3.9"
-proptest = "1.4"
-
 # Platform-specific (used by crates that need them)
-nix = "0.28"
 libc = "0.2"
 
 [profile.release]

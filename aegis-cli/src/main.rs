@@ -219,11 +219,19 @@ struct CompletionsArgs {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+struct LocalPeerResponse {
+    peer_id: String,
+    listen_addrs: Vec<String>,
+    topic: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
 struct ApiResponse {
     decisions: Option<Vec<Decision>>,
     alerts: Option<Vec<AlertResponse>>,
     rules: Option<Vec<RuleResponse>>,
     peers: Option<Vec<PeerResponse>>,
+    local_peer: Option<LocalPeerResponse>,
     config: Option<ConfigResponse>,
     anomaly_metrics: Option<HashMap<String, AnomalyMetric>>,
 }
@@ -639,7 +647,20 @@ async fn cmd_anomalies(ctl: &AegisCtl, format: OutputFormat) -> Result<()> {
 async fn cmd_peers(ctl: &AegisCtl, format: OutputFormat) -> Result<()> {
     let response: ApiResponse = ctl.get("/peers").await?;
     let peers = response.peers.unwrap_or_default();
-    
+
+    if matches!(format, OutputFormat::Table) {
+        if let Some(local) = response.local_peer {
+            println!("Local Peer ID : {}", local.peer_id);
+            println!("Topic         : {}", local.topic);
+            if local.listen_addrs.is_empty() {
+                println!("Listen Addrs  : (initializing)");
+            } else {
+                println!("Listen Addrs  : {}", local.listen_addrs.join(", "));
+            }
+            println!();
+        }
+    }
+
     let rows: Vec<PeerRow> = peers.into_iter()
         .map(|p| PeerRow {
             peer_id: p.peer_id[..12.min(p.peer_id.len())].to_string(),
@@ -650,7 +671,7 @@ async fn cmd_peers(ctl: &AegisCtl, format: OutputFormat) -> Result<()> {
             trust: format!("{:.0}%", p.trust_score * 100.0),
         })
         .collect();
-    
+
     output_table_or_json(&rows, format)?;
     Ok(())
 }

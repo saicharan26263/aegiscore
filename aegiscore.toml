@@ -63,6 +63,8 @@ bootstrap_peers = []
 enable_mdns = true
 enable_kad = true
 topic = "aegiscore-threats"
+# trusted_peers = ["12D3KooW..."]  # Optional: auto-derived from bootstrap_peers when /p2p/<id> is present
+# key_file = "/var/lib/aegiscore/p2p.key"
 # private_key = "base64-encoded-ed25519-private-key"
 
 [ui]
