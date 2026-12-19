@@ -38,7 +38,9 @@ use uuid::Uuid;
 
 const HEARTBEAT_TOPIC: &str = "aegiscore-heartbeat";
 const SYNC_TOPIC: &str = "aegiscore-sync";
+const LAN_BEACON_MAGIC: &str = "aegiscore-lan-v1";
 const MAX_LOCAL_DECISIONS: usize = 5000;
+const LAN_REDIAL_TTL_SECS: u64 = 180;
 
 /// P2P message types with cryptographic signing
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,9 +88,17 @@ struct SignedMessage {
     timestamp: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LanBeaconPayload {
+    magic: String,
+    topic: String,
+    tcp_port: u16,
+}
+
 enum SwarmCommand {
     Publish { topic: String, data: Vec<u8> },
     Dial(Multiaddr),
+    LanPeerDiscovered { peer_id: PeerId, addr: Multiaddr },
 }
 
 /// Network behaviour combining gossipsub, Kademlia, identify, ping, and optional mDNS
@@ -295,6 +305,7 @@ impl P2pManager {
         self.start_heartbeat().await;
         self.start_decision_processor().await;
         self.start_cleanup_task().await;
+        self.start_lan_beacon().await;
 
         info!(
             "P2P manager started on peer {} (mdns={}, kad={}, trusted_peers={})",
@@ -354,7 +365,12 @@ impl P2pManager {
         );
 
         let mdns = if self.config.enable_mdns {
-            match mdns::tokio::Behaviour::new(mdns::Config::default(), self.local_peer_id) {
+            let mdns_cfg = mdns::Config {
+                ttl: Duration::from_secs(45),
+                query_interval: Duration::from_secs(15),
+                enable_ipv6: false,
+            };
+            match mdns::tokio::Behaviour::new(mdns_cfg, self.local_peer_id) {
                 Ok(behaviour) => Toggle::from(Some(behaviour)),
                 Err(e) => {
                     warn!("mDNS discovery unavailable ({}), continuing without mDNS", e);
@@ -401,6 +417,8 @@ impl P2pManager {
         let shutdown_rx = self.shutdown_tx.subscribe();
         let signing_key = self.signing_key.clone();
         let mut connected_peers: HashSet<PeerId> = HashSet::new();
+        let mut recent_lan_peers: HashMap<PeerId, (Multiaddr, Instant)> = HashMap::new();
+        let mut recent_dial_attempts: HashMap<Multiaddr, Instant> = HashMap::new();
 
         tokio::spawn(async move {
             let mut swarm = match swarm_holder.lock().await.take() {
@@ -412,7 +430,7 @@ impl P2pManager {
                 None => return,
             };
 
-            let mut reconnect_tick = interval(Duration::from_secs(15));
+            let mut reconnect_tick = interval(Duration::from_secs(10));
             let mut shutdown_rx = shutdown_rx;
 
             loop {
@@ -464,6 +482,7 @@ impl P2pManager {
                                 }
                             }
                             SwarmEvent::Behaviour(P2pEvent::Mdns(mdns::Event::Discovered(list))) => {
+                                let mut by_peer: HashMap<PeerId, Vec<Multiaddr>> = HashMap::new();
                                 for (peer_id, addr) in list {
                                     if peer_id == local_peer_id {
                                         continue;
@@ -474,11 +493,19 @@ impl P2pManager {
                                     if !entry.contains(&addr) {
                                         entry.push(addr.clone());
                                     }
-                                    drop(entry);
-                                    if !connected_peers.contains(&peer_id) {
-                                        let dial_addr = with_peer_suffix(&addr, peer_id);
-                                        info!("mDNS discovered peer {} at {}", peer_id, dial_addr);
-                                        let _ = swarm.dial(dial_addr);
+                                    by_peer.entry(peer_id).or_default().push(addr);
+                                }
+                                for (peer_id, addrs) in by_peer {
+                                    let prioritized = prioritize_dial_addrs(&addrs);
+                                    if let Some(best) = prioritized.first() {
+                                        let dial_addr = with_peer_suffix(best, peer_id);
+                                        recent_lan_peers.insert(peer_id, (dial_addr.clone(), Instant::now()));
+                                        if !connected_peers.contains(&peer_id)
+                                            && can_dial_now(&mut recent_dial_attempts, &dial_addr)
+                                        {
+                                            info!("mDNS discovered peer {} at {}", peer_id, dial_addr);
+                                            let _ = swarm.dial(dial_addr);
+                                        }
                                     }
                                 }
                             }
@@ -503,6 +530,15 @@ impl P2pManager {
                                     if !remote_list.contains(a) {
                                         remote_list.push(a.clone());
                                     }
+                                }
+                                if let Some(best_lan) = prioritize_dial_addrs(&info.listen_addrs)
+                                    .into_iter()
+                                    .find(is_local_multiaddr)
+                                {
+                                    recent_lan_peers.insert(
+                                        peer_id,
+                                        (with_peer_suffix(&best_lan, peer_id), Instant::now()),
+                                    );
                                 }
                                 known_peers
                                     .entry(peer_id)
@@ -542,6 +578,13 @@ impl P2pManager {
                                 if trusted_peer_ids.is_empty() || trusted_peer_ids.contains(&peer_id) {
                                     swarm.behaviour_mut().gossipsub.add_explicit_peer(&peer_id);
                                 }
+                                if endpoint.is_dialer()
+                                    && is_local_multiaddr(&remote_addr)
+                                    && is_usable_remote_multiaddr(&remote_addr)
+                                {
+                                    let dial_addr = with_peer_suffix(&remote_addr, peer_id);
+                                    recent_lan_peers.insert(peer_id, (dial_addr, Instant::now()));
+                                }
                                 known_peers
                                     .entry(peer_id)
                                     .and_modify(|existing| {
@@ -572,6 +615,9 @@ impl P2pManager {
                                     swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer_id);
                                     known_peers.remove(&peer_id);
                                     peer_remote_addrs.remove(&peer_id);
+                                    if let Some((_, seen_at)) = recent_lan_peers.get_mut(&peer_id) {
+                                        *seen_at = Instant::now();
+                                    }
                                     stats.peers_connected.store(connected_peers.len(), Ordering::Relaxed);
                                     info!("Disconnected from P2P peer {}", peer_id);
                                 }
@@ -601,6 +647,32 @@ impl P2pManager {
                                     debug!("Failed to dial {}: {}", addr, e);
                                 }
                             }
+                            SwarmCommand::LanPeerDiscovered { peer_id, addr } => {
+                                if peer_id == local_peer_id {
+                                    continue;
+                                }
+                                let base_addr = strip_p2p_suffix(&addr);
+                                mdns_peers.insert(peer_id, Instant::now());
+                                swarm.behaviour_mut().kad.add_address(&peer_id, base_addr.clone());
+
+                                let already_known_addr = peer_remote_addrs
+                                    .get(&peer_id)
+                                    .map(|list| list.contains(&base_addr))
+                                    .unwrap_or(false);
+                                if !already_known_addr {
+                                    let mut entry = peer_remote_addrs.entry(peer_id).or_default();
+                                    entry.retain(|a| a != &base_addr);
+                                    entry.insert(0, base_addr);
+                                }
+                                recent_lan_peers.insert(peer_id, (addr.clone(), Instant::now()));
+
+                                if (!connected_peers.contains(&peer_id) || !already_known_addr)
+                                    && can_dial_now(&mut recent_dial_attempts, &addr)
+                                {
+                                    info!("LAN discovery dialing peer {} at {}", peer_id, addr);
+                                    let _ = swarm.dial(addr);
+                                }
+                            }
                         }
                     }
                     _ = reconnect_tick.tick() => {
@@ -608,8 +680,23 @@ impl P2pManager {
                             let already_connected = extract_peer_id(addr)
                                 .map(|pid| connected_peers.contains(&pid))
                                 .unwrap_or(false);
-                            if !already_connected {
+                            if !already_connected && can_dial_now(&mut recent_dial_attempts, addr) {
                                 debug!("Attempting reconnect to bootstrap peer {}", addr);
+                                let _ = swarm.dial(addr.clone());
+                            }
+                        }
+
+                        recent_lan_peers.retain(|_, (_, seen_at)| {
+                            seen_at.elapsed() < Duration::from_secs(LAN_REDIAL_TTL_SECS)
+                        });
+                        recent_dial_attempts.retain(|_, dialed_at| {
+                            dialed_at.elapsed() < Duration::from_secs(60)
+                        });
+                        for (peer_id, (addr, _)) in &recent_lan_peers {
+                            if !connected_peers.contains(peer_id)
+                                && can_dial_now(&mut recent_dial_attempts, addr)
+                            {
+                                debug!("Attempting reconnect to LAN peer {} at {}", peer_id, addr);
                                 let _ = swarm.dial(addr.clone());
                             }
                         }
@@ -636,47 +723,25 @@ impl P2pManager {
         signing_key: &SigningKey,
         cmd_tx: &mpsc::Sender<SwarmCommand>,
     ) -> Result<()> {
-        let signed_msg: SignedMessage = serde_json::from_slice(&message.data)
-            .context("Failed to deserialize signed message")?;
+        let (signed_msg, signer_peer_id) = match verify_signed_envelope(&message.data, 300) {
+            Ok(Some(res)) => res,
+            Ok(None) => {
+                stats.messages_rejected.fetch_add(1, Ordering::Relaxed);
+                return Ok(());
+            }
+            Err(e) => {
+                stats.messages_rejected.fetch_add(1, Ordering::Relaxed);
+                warn!("Rejected malformed/invalid message from peer {}: {}", from_peer, e);
+                return Ok(());
+            }
+        };
 
-        let now = chrono::Utc::now().timestamp();
-        if (now - signed_msg.timestamp).abs() > 300 {
-            stats.messages_rejected.fetch_add(1, Ordering::Relaxed);
+        if signer_peer_id == local_peer_id {
             return Ok(());
         }
 
         let msg_id = blake3::hash(&signed_msg.payload).to_hex().to_string();
         if pending_verification.contains_key(&msg_id) {
-            return Ok(());
-        }
-
-        let signer_bytes: [u8; 32] = signed_msg
-            .signer
-            .as_slice()
-            .try_into()
-            .context("Invalid signer key length")?;
-        let verifying_key = VerifyingKey::from_bytes(&signer_bytes)
-            .context("Invalid verifying key")?;
-
-        let signature_bytes: [u8; 64] = signed_msg
-            .signature
-            .as_slice()
-            .try_into()
-            .context("Invalid signature length")?;
-        let signature = Signature::from_bytes(&signature_bytes);
-
-        if verifying_key.verify(&signed_msg.payload, &signature).is_err() {
-            stats.messages_rejected.fetch_add(1, Ordering::Relaxed);
-            warn!("Invalid Ed25519 signature from peer {}", from_peer);
-            return Ok(());
-        }
-
-        let libp2p_pub = Libp2pPublicKey::from(
-            libp2p_ed25519::PublicKey::try_from_bytes(&signer_bytes)
-                .map_err(|e| anyhow::anyhow!("Invalid libp2p signer public key: {}", e))?,
-        );
-        let signer_peer_id = PeerId::from(libp2p_pub);
-        if signer_peer_id == local_peer_id {
             return Ok(());
         }
 
@@ -916,15 +981,107 @@ impl P2pManager {
         }
     }
 
-    fn sign_message(msg: &P2pMessage, signing_key: &SigningKey) -> Result<SignedMessage> {
-        let payload = serde_json::to_vec(msg)?;
+    fn sign_payload_bytes(payload: Vec<u8>, signing_key: &SigningKey) -> SignedMessage {
         let signature = signing_key.sign(&payload);
-        Ok(SignedMessage {
+        SignedMessage {
             payload,
             signature: signature.to_bytes().to_vec(),
             signer: signing_key.verifying_key().to_bytes().to_vec(),
             timestamp: chrono::Utc::now().timestamp(),
-        })
+        }
+    }
+
+    fn sign_message(msg: &P2pMessage, signing_key: &SigningKey) -> Result<SignedMessage> {
+        let payload = serde_json::to_vec(msg)?;
+        Ok(Self::sign_payload_bytes(payload, signing_key))
+    }
+
+    async fn start_lan_beacon(&self) {
+        if !self.config.enable_mdns {
+            return;
+        }
+        let Some(tcp_port) = extract_tcp_port(&self.config.listen_addr).filter(|p| *p > 0) else {
+            return;
+        };
+
+        let socket = match tokio::net::UdpSocket::bind(("0.0.0.0", tcp_port)).await {
+            Ok(sock) => sock,
+            Err(e) => {
+                warn!("LAN UDP beacon disabled (bind UDP :{} failed: {})", tcp_port, e);
+                return;
+            }
+        };
+        if let Err(e) = socket.set_broadcast(true) {
+            warn!("LAN UDP beacon disabled (SO_BROADCAST failed: {})", e);
+            return;
+        }
+
+        let cmd_tx = self.cmd_tx.clone();
+        let listen_addrs = self.listen_addrs.clone();
+        let trusted_peer_ids = self.trusted_peer_ids.clone();
+        let local_peer_id = self.local_peer_id;
+        let signing_key = self.signing_key.clone();
+        let topic = self.config.topic.clone();
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut broadcast_tick = interval(Duration::from_secs(10));
+            let mut buf = [0u8; 2048];
+
+            loop {
+                tokio::select! {
+                    _ = broadcast_tick.tick() => {
+                        let beacon = LanBeaconPayload {
+                            magic: LAN_BEACON_MAGIC.to_string(),
+                            topic: topic.clone(),
+                            tcp_port,
+                        };
+                        if let Ok(payload) = serde_json::to_vec(&beacon) {
+                            let signed = Self::sign_payload_bytes(payload, &signing_key);
+                            if let Ok(packet) = serde_json::to_vec(&signed) {
+                                let addrs_snapshot = listen_addrs.read().await.clone();
+                                for target in collect_lan_broadcast_targets(&addrs_snapshot, tcp_port) {
+                                    let _ = socket.send_to(&packet, target).await;
+                                }
+                            }
+                        }
+                    }
+                    recv_res = socket.recv_from(&mut buf) => {
+                        let Ok((len, src_addr)) = recv_res else {
+                            continue;
+                        };
+                        if !is_lan_discovery_source_ip(src_addr.ip()) {
+                            continue;
+                        }
+                        let Ok(Some((signed, peer_id))) = verify_signed_envelope(&buf[..len], 60) else {
+                            continue;
+                        };
+                        if peer_id == local_peer_id {
+                            continue;
+                        }
+                        if !trusted_peer_ids.is_empty() && !trusted_peer_ids.contains(&peer_id) {
+                            continue;
+                        }
+                        let Ok(beacon) = serde_json::from_slice::<LanBeaconPayload>(&signed.payload) else {
+                            continue;
+                        };
+                        if beacon.magic != LAN_BEACON_MAGIC
+                            || beacon.topic != topic
+                            || beacon.tcp_port == 0
+                        {
+                            continue;
+                        }
+                        let dial_addr = build_peer_tcp_multiaddr(src_addr.ip(), beacon.tcp_port, peer_id);
+                        let _ = cmd_tx.try_send(SwarmCommand::LanPeerDiscovered {
+                            peer_id,
+                            addr: dial_addr,
+                        });
+                    }
+                    _ = shutdown_rx.recv() => break,
+                }
+            }
+        });
     }
 
     fn publish_heartbeat_via_cmd(
@@ -1242,6 +1399,149 @@ fn with_peer_suffix(addr: &Multiaddr, peer_id: PeerId) -> Multiaddr {
     out
 }
 
+fn verify_signed_envelope(data: &[u8], max_age_secs: i64) -> Result<Option<(SignedMessage, PeerId)>> {
+    let signed_msg: SignedMessage = serde_json::from_slice(data)
+        .context("Failed to deserialize signed message")?;
+
+    let now = chrono::Utc::now().timestamp();
+    if (now - signed_msg.timestamp).abs() > max_age_secs {
+        return Ok(None);
+    }
+
+    let signer_bytes: [u8; 32] = signed_msg
+        .signer
+        .as_slice()
+        .try_into()
+        .context("Invalid signer key length")?;
+    let verifying_key = VerifyingKey::from_bytes(&signer_bytes)
+        .context("Invalid verifying key")?;
+
+    let signature_bytes: [u8; 64] = signed_msg
+        .signature
+        .as_slice()
+        .try_into()
+        .context("Invalid signature length")?;
+    let signature = Signature::from_bytes(&signature_bytes);
+
+    if verifying_key.verify(&signed_msg.payload, &signature).is_err() {
+        return Ok(None);
+    }
+
+    let libp2p_pub = Libp2pPublicKey::from(
+        libp2p_ed25519::PublicKey::try_from_bytes(&signer_bytes)
+            .map_err(|e| anyhow::anyhow!("Invalid libp2p signer public key: {}", e))?,
+    );
+    Ok(Some((signed_msg, PeerId::from(libp2p_pub))))
+}
+
+fn extract_tcp_port(raw_multiaddr: &str) -> Option<u16> {
+    let parsed: Multiaddr = raw_multiaddr.parse().ok()?;
+    parsed.iter().find_map(|proto| match proto {
+        Protocol::Tcp(port) => Some(port),
+        _ => None,
+    })
+}
+
+fn can_dial_now(attempts: &mut HashMap<Multiaddr, Instant>, addr: &Multiaddr) -> bool {
+    match attempts.get(addr) {
+        Some(prev) if prev.elapsed() < Duration::from_secs(8) => false,
+        _ => {
+            attempts.insert(addr.clone(), Instant::now());
+            true
+        }
+    }
+}
+
+fn is_usable_remote_multiaddr(addr: &Multiaddr) -> bool {
+    addr.iter().any(|proto| match proto {
+        Protocol::Ip4(v4) => !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local(),
+        Protocol::Ip6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+        Protocol::Dns(_) | Protocol::Dns4(_) | Protocol::Dns6(_) => true,
+        _ => false,
+    })
+}
+
+fn is_likely_virtual_bridge_v4(v4: Ipv4Addr) -> bool {
+    let [a, b, _, _] = v4.octets();
+    a == 172 && (16..=31).contains(&b)
+}
+
+fn prioritize_dial_addrs(addrs: &[Multiaddr]) -> Vec<Multiaddr> {
+    let mut primary = Vec::new();
+    let mut secondary = Vec::new();
+    for addr in addrs {
+        if !is_usable_remote_multiaddr(addr) {
+            continue;
+        }
+        let is_bridge = addr.iter().any(|proto| match proto {
+            Protocol::Ip4(v4) => is_likely_virtual_bridge_v4(v4),
+            _ => false,
+        });
+        if is_bridge {
+            secondary.push(addr.clone());
+        } else {
+            primary.push(addr.clone());
+        }
+    }
+    primary.extend(secondary);
+    primary
+}
+
+fn collect_lan_broadcast_targets(listen_addrs: &[Multiaddr], port: u16) -> Vec<std::net::SocketAddr> {
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    let mut fallback_bridges = Vec::new();
+
+    for addr in listen_addrs {
+        for proto in addr.iter() {
+            if let Protocol::Ip4(v4) = proto {
+                if v4.is_loopback() || v4.is_unspecified() || v4.is_link_local() {
+                    continue;
+                }
+                let [a, b, c, _] = v4.octets();
+                let bcast = std::net::SocketAddr::new(IpAddr::V4(Ipv4Addr::new(a, b, c, 255)), port);
+                if is_likely_virtual_bridge_v4(v4) {
+                    fallback_bridges.push(bcast);
+                } else if seen.insert(bcast) {
+                    targets.push(bcast);
+                }
+            }
+        }
+    }
+
+    if targets.is_empty() {
+        for bcast in fallback_bridges {
+            if seen.insert(bcast) {
+                targets.push(bcast);
+            }
+        }
+    }
+
+    let global_bcast = std::net::SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), port);
+    if seen.insert(global_bcast) {
+        targets.push(global_bcast);
+    }
+    targets
+}
+
+fn is_lan_discovery_source_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !v4.is_loopback() && !v4.is_unspecified() && is_local_ipv4(v4),
+        IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified() && is_local_ipv6(v6),
+    }
+}
+
+fn build_peer_tcp_multiaddr(ip: IpAddr, tcp_port: u16, peer_id: PeerId) -> Multiaddr {
+    let mut addr = Multiaddr::empty();
+    match ip {
+        IpAddr::V4(v4) => addr.push(Protocol::Ip4(v4)),
+        IpAddr::V6(v6) => addr.push(Protocol::Ip6(v6)),
+    }
+    addr.push(Protocol::Tcp(tcp_port));
+    addr.push(Protocol::P2p(peer_id));
+    addr
+}
+
 fn is_local_multiaddr(addr: &Multiaddr) -> bool {
     addr.iter().any(|proto| match proto {
         Protocol::Ip4(v4) => is_local_ipv4(v4),
@@ -1483,5 +1783,48 @@ mod tests {
 
         let _ = mgr_a.shutdown().await;
         let _ = mgr_c.shutdown().await;
+    }
+
+    #[test]
+    fn prioritize_dial_addrs_prefers_lan_over_loopback_and_docker() {
+        let loop_addr: Multiaddr = "/ip4/127.0.0.1/tcp/9000".parse().unwrap();
+        let docker_addr: Multiaddr = "/ip4/172.17.0.1/tcp/9000".parse().unwrap();
+        let lan_addr: Multiaddr = "/ip4/10.0.0.222/tcp/9000".parse().unwrap();
+
+        let ranked = prioritize_dial_addrs(&[loop_addr, docker_addr.clone(), lan_addr.clone()]);
+        assert_eq!(ranked, vec![lan_addr, docker_addr]);
+    }
+
+    #[test]
+    fn lan_broadcast_targets_skip_docker_when_lan_exists() {
+        let addrs: Vec<Multiaddr> = vec![
+            "/ip4/127.0.0.1/tcp/9000".parse().unwrap(),
+            "/ip4/172.17.0.1/tcp/9000".parse().unwrap(),
+            "/ip4/10.0.0.80/tcp/9000".parse().unwrap(),
+        ];
+        let targets = collect_lan_broadcast_targets(&addrs, 9000);
+        assert!(targets.contains(&"10.0.0.255:9000".parse().unwrap()));
+        assert!(targets.contains(&"255.255.255.255:9000".parse().unwrap()));
+        assert!(!targets.contains(&"172.17.0.255:9000".parse().unwrap()));
+    }
+
+    #[test]
+    fn signed_lan_beacon_roundtrip_verifies_peer_id() {
+        let key = generate_random_signing_key();
+        let expected_peer = PeerId::from(Keypair::ed25519_from_bytes(key.to_bytes()).unwrap().public());
+        let payload = serde_json::to_vec(&LanBeaconPayload {
+            magic: LAN_BEACON_MAGIC.to_string(),
+            topic: "aegiscore-threats".to_string(),
+            tcp_port: 9000,
+        })
+        .unwrap();
+        let signed = P2pManager::sign_payload_bytes(payload, &key);
+        let wire = serde_json::to_vec(&signed).unwrap();
+
+        let (decoded, signer_peer) = verify_signed_envelope(&wire, 60).unwrap().unwrap();
+        let beacon: LanBeaconPayload = serde_json::from_slice(&decoded.payload).unwrap();
+        assert_eq!(signer_peer, expected_peer);
+        assert_eq!(beacon.tcp_port, 9000);
+        assert_eq!(beacon.topic, "aegiscore-threats");
     }
 }
