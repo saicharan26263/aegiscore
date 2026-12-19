@@ -12,10 +12,11 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::io::AsyncSeekExt;
+use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::interval;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 static IPV4_REGEX: Lazy<Regex> =
@@ -65,10 +66,9 @@ impl IngestionManager {
         // Start file log tailing
         self.start_file_tailing().await?;
 
-        // Start journal monitoring
-        if !self.config.journal_units.is_empty() {
-            self.start_journal_monitoring().await?;
-        }
+        // Automatically stream systemd-journald if no plain-text system log exists,
+        // or if configured when journald units are used without text syslog files.
+        self.start_journal_monitoring().await?;
 
         // Start syslog listener
         if let Some(syslog) = &self.config.syslog {
@@ -182,14 +182,24 @@ impl IngestionManager {
         mut position: u64,
     ) {
         use tokio::fs::File;
-        use tokio::io::{AsyncBufReadExt, BufReader};
 
         let mut interval = interval(Duration::from_millis(500));
+        let mut missing_ticks: u64 = 0;
 
         loop {
             tokio::select! {
                 _ = interval.tick() => {}
                 _ = shutdown_rx.recv() => break,
+            }
+
+            if !path.exists() {
+                missing_ticks = missing_ticks.saturating_add(1);
+                // Throttle missing-path checks to every 5s (10 ticks * 500ms)
+                if missing_ticks % 10 != 1 {
+                    continue;
+                }
+            } else {
+                missing_ticks = 0;
             }
 
             let file = match File::open(&path).await {
@@ -204,6 +214,10 @@ impl IngestionManager {
                 Ok(m) => m,
                 Err(_) => continue,
             };
+
+            if !metadata.is_file() {
+                continue;
+            }
 
             if metadata.len() < position {
                 // File rotated
@@ -301,9 +315,117 @@ impl IngestionManager {
         None
     }
 
+    fn has_active_system_text_logs(&self) -> bool {
+        self.config.log_paths.iter().any(|raw| {
+            let p = Path::new(raw);
+            if !p.is_file() {
+                return false;
+            }
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            matches!(name, "auth.log" | "syslog" | "secure" | "messages" | "kern.log")
+        })
+    }
+
     async fn start_journal_monitoring(&self) -> Result<()> {
-        // Would use sd-journal crate to monitor systemd journal
-        info!("Journal monitoring not yet implemented");
+        if self.has_active_system_text_logs() {
+            info!("Plain-text system logs detected; journald auto-stream skipped to avoid duplicates");
+            return Ok(());
+        }
+
+        let journalctl_available = std::process::Command::new("journalctl")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if !journalctl_available {
+            info!("journalctl unavailable and no system log files exist yet; waiting for log_paths");
+            return Ok(());
+        }
+
+        let event_tx = self.event_tx.clone();
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        let units = self.config.journal_units.clone();
+
+        tokio::spawn(async move {
+            let mut backoff_secs = 2u64;
+            let journal_source = PathBuf::from("journald://systemd");
+
+            loop {
+                let mut cmd = Command::new("journalctl");
+                cmd.args(["-f", "-n", "0", "-o", "short-iso", "--no-pager"]);
+                // If user narrowed units beyond defaults on a journald-only box, keep full stream
+                // unless explicit custom units were provided, because SSH/sudo unit names differ across OSes.
+                if !units.is_empty()
+                    && !units.iter().any(|u| u == "sshd" || u == "ssh")
+                {
+                    for u in &units {
+                        cmd.args(["-u", u]);
+                    }
+                }
+                cmd.stdout(std::process::Stdio::piped());
+                cmd.stderr(std::process::Stdio::null());
+                cmd.kill_on_drop(true);
+
+                let mut child = match cmd.spawn() {
+                    Ok(c) => {
+                        backoff_secs = 2;
+                        info!("Started systemd-journald live stream (no rsyslog text files found)");
+                        c
+                    }
+                    Err(e) => {
+                        warn!("Failed to start journalctl stream: {}", e);
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                            _ = shutdown_rx.recv() => break,
+                        }
+                        backoff_secs = (backoff_secs * 2).min(60);
+                        continue;
+                    }
+                };
+
+                let Some(stdout) = child.stdout.take() else {
+                    let _ = child.kill().await;
+                    break;
+                };
+
+                let mut lines = BufReader::new(stdout).lines();
+                let mut line_num = 0u64;
+                loop {
+                    tokio::select! {
+                        res = lines.next_line() => {
+                            match res {
+                                Ok(Some(line)) => {
+                                    let trimmed = line.trim();
+                                    if !trimmed.is_empty() {
+                                        line_num = line_num.saturating_add(1);
+                                        if let Ok(event) = Self::parse_log_line(&journal_source, trimmed, line_num) {
+                                            let _ = event_tx.send(event).await;
+                                        }
+                                    }
+                                }
+                                Ok(None) => break,
+                                Err(e) => {
+                                    warn!("journalctl stream read error: {}", e);
+                                    break;
+                                }
+                            }
+                        }
+                        _ = shutdown_rx.recv() => {
+                            let _ = child.kill().await;
+                            return;
+                        }
+                    }
+                }
+
+                let _ = child.wait().await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                    _ = shutdown_rx.recv() => break,
+                }
+            }
+        });
+
         Ok(())
     }
 
@@ -330,20 +452,22 @@ impl IngestionManager {
             Config::default(),
         )?;
 
-        // Watch all paths
-        for path_str in &paths {
-            let path = PathBuf::from(path_str);
+        // Watch all resolved paths (supporting '*' wildcards such as /home/*/.ssh/authorized_keys)
+        let resolved_paths = expand_fim_paths(&paths);
+        for path in &resolved_paths {
             if path.exists() {
-                watcher.watch(&path, RecursiveMode::Recursive)?;
+                if let Err(e) = watcher.watch(path, RecursiveMode::Recursive) {
+                    warn!("Failed to watch FIM path {}: {}", path.display(), e);
+                }
             } else {
-                debug!("FIM path {} does not exist, skipping", path_str);
+                debug!("FIM path {} does not exist, skipping", path.display());
             }
         }
 
         self.watchers.push(watcher);
 
         tokio::spawn(async move {
-            info!("FIM monitoring watching: {:?}", paths);
+            info!("FIM monitoring watching: {:?}", resolved_paths);
             loop {
                 tokio::select! {
                     Some(event) = rx.recv() => {
@@ -432,6 +556,66 @@ impl IngestionManager {
     }
 }
 
+/// Expand '*' path-segment globs (e.g. `/home/*/.ssh/authorized_keys`) into concrete existing paths.
+fn expand_fim_paths(patterns: &[String]) -> Vec<PathBuf> {
+    let mut results = Vec::new();
+    let mut seen = HashSet::new();
+
+    for pattern in patterns {
+        if !pattern.contains('*') {
+            let pb = PathBuf::from(pattern);
+            if seen.insert(pb.clone()) {
+                results.push(pb);
+            }
+            continue;
+        }
+
+        let normalized = pattern.trim();
+        let is_abs = normalized.starts_with('/');
+        let segments: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        let mut frontier = vec![if is_abs { PathBuf::from("/") } else { PathBuf::new() }];
+
+        for seg in segments {
+            let mut next = Vec::new();
+            for base in &frontier {
+                if seg == "*" {
+                    if let Ok(entries) = std::fs::read_dir(base) {
+                        for entry in entries.flatten() {
+                            next.push(entry.path());
+                        }
+                    }
+                } else if seg.contains('*') {
+                    let prefix = seg.split('*').next().unwrap_or("");
+                    let suffix = seg.rsplit('*').next().unwrap_or("");
+                    if let Ok(entries) = std::fs::read_dir(base) {
+                        for entry in entries.flatten() {
+                            let name = entry.file_name();
+                            let s = name.to_string_lossy();
+                            if s.starts_with(prefix) && s.ends_with(suffix) {
+                                next.push(entry.path());
+                            }
+                        }
+                    }
+                } else {
+                    next.push(base.join(seg));
+                }
+            }
+            frontier = next;
+            if frontier.is_empty() {
+                break;
+            }
+        }
+
+        for candidate in frontier {
+            if candidate.exists() && seen.insert(candidate.clone()) {
+                results.push(candidate);
+            }
+        }
+    }
+
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +683,46 @@ mod tests {
         assert_eq!(count, 10, "expected 10 tailed events");
         assert!(alert_rx.try_recv().is_ok(), "expected ssh alert");
         assert!(decision_rx.try_recv().is_ok(), "expected ssh decision");
+    }
+
+    #[test]
+    fn expand_fim_paths_resolves_user_ssh_glob() {
+        let dir = std::env::temp_dir().join(format!("aegis-fim-glob-{}", Uuid::new_v4()));
+        let u1 = dir.join("alice").join(".ssh");
+        let u2 = dir.join("bob").join(".ssh");
+        std::fs::create_dir_all(&u1).unwrap();
+        std::fs::create_dir_all(&u2).unwrap();
+        let f1 = u1.join("authorized_keys");
+        let f2 = u2.join("authorized_keys");
+        std::fs::write(&f1, "ssh-ed25519 AAAA alice").unwrap();
+        std::fs::write(&f2, "ssh-ed25519 BBBB bob").unwrap();
+
+        let pattern = format!("{}/*/.ssh/authorized_keys", dir.display());
+        let resolved = expand_fim_paths(&[pattern, "/etc/passwd".to_string()]);
+
+        assert!(resolved.contains(&f1));
+        assert!(resolved.contains(&f2));
+        assert!(resolved.contains(&PathBuf::from("/etc/passwd")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn journald_short_iso_line_parses_and_triggers_ssh_rule() {
+        let (alert_tx, mut alert_rx) = mpsc::channel(32);
+        let (decision_tx, mut decision_rx) = mpsc::channel(32);
+        let engine = DetectionEngine::new(EngineConfig::default(), alert_tx, decision_tx);
+        let rule_yaml = include_str!("../../aegis-rules/rules/ssh-bruteforce.yaml");
+        engine.add_rule(serde_yaml::from_str(rule_yaml).unwrap());
+
+        let source = PathBuf::from("journald://systemd");
+        for i in 1..=10u64 {
+            let line = "2026-12-19T00:15:00-0500 debian13 sshd[9123]: Failed password for invalid user root from 198.51.100.88 port 51234 ssh2";
+            let ev = IngestionManager::parse_log_line(&source, line, i).unwrap();
+            assert_eq!(ev.category, EventCategory::Authentication);
+            engine.process_event(&ev).await.unwrap();
+        }
+
+        assert!(alert_rx.try_recv().is_ok(), "expected alert from journald short-iso lines");
+        assert!(decision_rx.try_recv().is_ok(), "expected drop decision from journald short-iso lines");
     }
 }

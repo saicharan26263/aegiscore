@@ -11,8 +11,16 @@ listen_addr = "127.0.0.1:8080"
 cors_origins = ["*"]
 
 [ingestion]
-log_paths = ["/var/log/nginx", "/var/log/apache2", "/var/log/auth.log", "/var/log/syslog"]
-journal_units = ["sshd", "nginx", "docker"]
+log_paths = [
+    "/var/log/auth.log",
+    "/var/log/syslog",
+    "/var/log/secure",
+    "/var/log/messages",
+    "/var/log/nginx",
+    "/var/log/apache2",
+    "/var/log/httpd",
+]
+journal_units = ["sshd", "ssh", "nginx", "docker"]
 fim_paths = [
     "/etc/passwd",
     "/etc/shadow",

@@ -60,6 +60,11 @@ find_cargo_bin() {
 }
 
 if [[ "${SKIP_BUILD}" != "true" ]]; then
+    if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+        echo "ERROR: C compiler (gcc/cc) not found (needed for native crates such as lz4-sys)." >&2
+        echo "Install build tools first: apt install -y build-essential pkg-config (Debian/Ubuntu) | dnf groupinstall -y 'Development Tools' (Fedora/RHEL) | pacman -S base-devel (Arch)" >&2
+        exit 1
+    fi
     CARGO_BIN="$(find_cargo_bin || true)"
     if [[ -z "${CARGO_BIN}" ]]; then
         echo "ERROR: Rust/Cargo not found. Install Rust first: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" >&2
@@ -75,7 +80,7 @@ if [[ "${SKIP_BUILD}" != "true" ]]; then
     fi
     echo "==> Building release binaries via ${CARGO_BIN} (${CARGO_VER})..."
     CARGO_DIR="$(dirname "${CARGO_BIN}")"
-    if [[ -n "${SUDO_USER:-}" ]] && [[ "${CARGO_DIR}" != "/root/.cargo/bin" ]] && [[ -w "${ROOT_DIR}" ]]; then
+    if [[ -n "${SUDO_USER:-}" ]] && [[ "${CARGO_DIR}" != "/root/.cargo/bin" ]] && [[ -w "${ROOT_DIR}" ]] && [[ ! -e "${ROOT_DIR}/target" || -w "${ROOT_DIR}/target" ]]; then
         sudo -u "${SUDO_USER}" env "PATH=${CARGO_DIR}:${PATH}" bash -c "cd '${ROOT_DIR}' && cargo build --workspace --release"
     else
         (cd "${ROOT_DIR}" && PATH="${CARGO_DIR}:${PATH}" cargo build --workspace --release)
@@ -118,6 +123,22 @@ sleep 2
 echo "==> Service status:"
 systemctl status aegiscore.service --no-pager || true
 echo ""
+echo "==> Runtime environment check:"
+if [[ -f /var/log/auth.log || -f /var/log/syslog || -f /var/log/secure || -f /var/log/messages ]]; then
+    echo "  Log source : plain-text system logs detected"
+elif command -v journalctl >/dev/null 2>&1; then
+    echo "  Log source : systemd-journald automatic stream (no rsyslog required)"
+else
+    echo "  Log source : waiting for configured log_paths"
+fi
+if command -v nft >/dev/null 2>&1; then
+    echo "  Firewall   : nftables active backend ready"
+elif command -v iptables >/dev/null 2>&1; then
+    echo "  Firewall   : iptables fallback backend ready"
+else
+    echo "  Firewall   : WARNING - neither nft nor iptables found; install nftables or iptables for active IP blocking"
+fi
+echo ""
 echo "Installation complete!"
 echo "  Dashboard: http://127.0.0.1:8080"
-echo "  CLI check: aegisctl status"
+echo "  CLI check: aegisctl status && aegisctl peers"
