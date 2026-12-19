@@ -57,11 +57,12 @@ allowlist = ["127.0.0.1/32", "::1/128"]
 # cloudflare = { bouncer_type = "cloudflare", config = { api_token = "xxx", zone_id = "xxx" }, enabled = true }
 
 [p2p]
-# listen_addr = "/ip4/0.0.0.0/tcp/9000"
-# bootstrap_peers = ["/ip4/1.2.3.4/tcp/9000/p2p/12D3KooW..."]
-# enable_mdns = true
-# enable_kad = true
-# topic = "aegiscore-threats"
+listen_addr = "/ip4/0.0.0.0/tcp/9000"
+bootstrap_peers = []
+# bootstrap_peers = ["/ip4/192.168.1.50/tcp/9000/p2p/12D3KooW..."]
+enable_mdns = true
+enable_kad = true
+topic = "aegiscore-threats"
 # private_key = "base64-encoded-ed25519-private-key"
 
 [ui]
