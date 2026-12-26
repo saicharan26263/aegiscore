@@ -87,3 +87,8 @@ format = "json"
 file = "/var/log/aegiscore/aegiscore.log"
 max_size = 104857600  # 100MB
 max_files = 10
+
+[storage]
+enabled = true
+path = "/var/lib/aegiscore/state.redb"
+max_alerts = 5000

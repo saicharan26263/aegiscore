@@ -64,6 +64,7 @@ pub struct ApiState {
     pub metrics_handle: Option<PrometheusHandle>,
     #[cfg(feature = "p2p")]
     pub p2p_manager: Option<Arc<aegis_p2p::P2pManager>>,
+    pub state_store: Option<Arc<crate::storage::StateStore>>,
 }
 
 #[derive(Debug)]
@@ -165,6 +166,9 @@ fn create_router(state: ApiState) -> Router {
         .route("/api/*path", any(api_not_found))
         // WebSocket for real-time updates
         .route("/ws", get(websocket_handler))
+        // Brand icons served directly from embedded UI assets
+        .route("/favicon.ico", get(serve_favicon_ico))
+        .route("/favicon.svg", get(serve_favicon_svg))
         .merge(protected_ui_and_waf)
         .layer(middleware::from_fn_with_state(state.clone(), request_metrics_middleware))
         .layer(
@@ -220,6 +224,7 @@ async fn waf_middleware(
         }
     }
     let host = headers_map.get("host").cloned();
+    let waf_site = host.clone().unwrap_or_else(|| "waf".to_string());
     let now = chrono::Utc::now();
 
     let event = SecurityEvent {
@@ -245,6 +250,7 @@ async fn waf_middleware(
         }),
         extracted: ExtractedFields {
             source_ip: Some(remote_addr),
+            service: Some(waf_site.clone()),
             path: Some(path),
             method: Some(method.clone()),
             ..Default::default()
@@ -253,6 +259,17 @@ async fn waf_middleware(
     };
 
     if let Some(waf_match) = state.waf_manager.inspect_http_event(&event) {
+        let sample_list = vec![format!("{} {} -> 403", method, uri)];
+        let forensics_json = serde_json::json!({
+            "sites": { &waf_site: 1 },
+            "log_paths": { "inline-waf": 1 },
+            "status_codes": { "403": 1 },
+            "methods": { &method: 1 },
+            "users": {},
+            "sample_requests": &sample_list,
+            "event_count": 1,
+        })
+        .to_string();
         let alert = Alert {
             id: Uuid::new_v4(),
             timestamp: now,
@@ -268,8 +285,16 @@ async fn waf_middleware(
             ),
             events: vec![event.id],
             metadata: HashMap::from([
+                ("site".to_string(), waf_site),
+                ("log_path".to_string(), "inline-waf".to_string()),
+                ("status_codes".to_string(), "403 (1)".to_string()),
                 ("uri".to_string(), uri.clone()),
                 ("method".to_string(), method.clone()),
+                (
+                    "sample_requests".to_string(),
+                    serde_json::to_string(&sample_list).unwrap_or_default(),
+                ),
+                ("forensics_json".to_string(), forensics_json),
             ]),
             decision_id: None,
         };
@@ -443,9 +468,15 @@ async fn create_decision(
         source: aegis_common::DecisionSource::Manual,
         enforced: false,
         enforcement_results: HashMap::new(),
+        metadata: HashMap::from([("site".to_string(), "manual-cli-api".to_string())]),
     };
 
     state.decisions.insert(decision.id, decision.clone());
+    if let Some(store) = &state.state_store {
+        if !matches!(decision.action, DecisionAction::Allow) {
+            let _ = store.save_decision(&decision);
+        }
+    }
 
     state.decision_tx.send(decision.clone()).await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -462,6 +493,9 @@ async fn get_decision(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Re
 async fn delete_decision(State(state): State<ApiState>, Path(id): Path<Uuid>) -> Result<impl IntoResponse, (StatusCode, String)> {
     if let Some((_, decision)) = state.decisions.remove(&id) {
         state.detection_engine.clear_target_cooldown(&decision.target);
+        if let Some(store) = &state.state_store {
+            let _ = store.remove_decision(id);
+        }
         let _ = state.remove_decision_tx.send(decision).await;
         Ok(StatusCode::NO_CONTENT)
     } else {
@@ -861,6 +895,14 @@ async fn serve_ui_asset(Path(path): Path<String>) -> impl IntoResponse {
     serve_asset(&path).await
 }
 
+async fn serve_favicon_ico() -> impl IntoResponse {
+    serve_asset("favicon.ico").await
+}
+
+async fn serve_favicon_svg() -> impl IntoResponse {
+    serve_asset("logo.svg").await
+}
+
 async fn serve_ui_fallback() -> impl IntoResponse {
     serve_asset("index.html").await
 }
@@ -963,6 +1005,7 @@ mod tests {
             metrics_handle: None,
             #[cfg(feature = "p2p")]
             p2p_manager: None,
+            state_store: None,
         };
 
         let app = create_router(state.clone());
@@ -1064,5 +1107,22 @@ mod tests {
         assert_eq!(updated_cfg["mode"], "brain");
         assert_eq!(updated_cfg["enforcement"]["ebpf_enabled"], false);
         assert_eq!(updated_cfg["p2p_enabled"], true);
+
+        // Embedded brand icons and favicon routes return 200 with expected content types
+        let svg_resp = client.get(format!("{}/ui/logo.svg", base_url)).send().await.unwrap();
+        assert_eq!(svg_resp.status(), reqwest::StatusCode::OK);
+        assert!(svg_resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .contains("svg"));
+
+        let fav_svg_resp = client.get(format!("{}/favicon.svg", base_url)).send().await.unwrap();
+        assert_eq!(fav_svg_resp.status(), reqwest::StatusCode::OK);
+
+        let fav_ico_resp = client.get(format!("{}/favicon.ico", base_url)).send().await.unwrap();
+        assert_eq!(fav_ico_resp.status(), reqwest::StatusCode::OK);
+        assert!(!fav_ico_resp.bytes().await.unwrap().is_empty());
     }
 }

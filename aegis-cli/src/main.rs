@@ -174,6 +174,10 @@ struct AlertsArgs {
     /// Filter by rule
     #[arg(long, global = true)]
     rule: Option<String>,
+
+    /// Filter by target site or service
+    #[arg(long, global = true)]
+    site: Option<String>,
 }
 
 #[derive(Parser, Debug)]
@@ -267,6 +271,8 @@ struct AlertResponse {
     source_ip: Option<String>,
     dest_ip: Option<String>,
     message: String,
+    #[serde(default)]
+    metadata: HashMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Tabled)]
@@ -279,6 +285,8 @@ struct AlertRow {
     severity: String,
     #[tabled(rename = "SOURCE IP")]
     source_ip: String,
+    #[tabled(rename = "SITE / TARGET")]
+    site: String,
     #[tabled(rename = "MESSAGE")]
     message: String,
 }
@@ -589,13 +597,35 @@ async fn cmd_alerts(ctl: &AegisCtl, args: AlertsArgs, format: OutputFormat) -> R
     let rows: Vec<AlertRow> = alerts.into_iter()
         .filter(|a| args.severity.as_ref().map_or(true, |s| a.severity.eq_ignore_ascii_case(s)))
         .filter(|a| args.rule.as_ref().map_or(true, |r| a.rule_id == *r))
+        .filter(|a| {
+            args.site.as_ref().map_or(true, |needle| {
+                a.metadata
+                    .get("site")
+                    .map(|s| s.to_ascii_lowercase().contains(&needle.to_ascii_lowercase()))
+                    .unwrap_or(false)
+            })
+        })
         .take(args.limit)
-        .map(|a| AlertRow {
-            time: a.timestamp,
-            rule: a.rule_name,
-            severity: a.severity,
-            source_ip: a.source_ip.unwrap_or("-".to_string()),
-            message: a.message,
+        .map(|a| {
+            let site = a
+                .metadata
+                .get("site")
+                .cloned()
+                .unwrap_or_else(|| "-".to_string());
+            let mut msg = a.message;
+            if let Some(sample) = a.metadata.get("last_sample") {
+                if !msg.contains(sample) {
+                    msg = format!("{} | {}", msg, sample);
+                }
+            }
+            AlertRow {
+                time: a.timestamp,
+                rule: a.rule_name,
+                severity: a.severity,
+                source_ip: a.source_ip.unwrap_or("-".to_string()),
+                site,
+                message: msg,
+            }
         })
         .collect();
     

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="tileBg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111927"/>
+      <stop offset="100%" stop-color="#090d14"/>
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="32" y1="7" x2="32" y2="57" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2940"/>
+      <stop offset="60%" stop-color="#101826"/>
+      <stop offset="100%" stop-color="#0a0f18"/>
+    </linearGradient>
+    <linearGradient id="shieldStroke" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#79c0ff"/>
+      <stop offset="50%" stop-color="#58a6ff"/>
+      <stop offset="100%" stop-color="#a371f7"/>
+    </linearGradient>
+    <linearGradient id="bladeLeft" x1="19" y1="16" x2="34" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#a5d6ff"/>
+      <stop offset="100%" stop-color="#58a6ff"/>
+    </linearGradient>
+    <linearGradient id="bladeRight" x1="45" y1="16" x2="30" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d2e8ff"/>
+      <stop offset="55%" stop-color="#79c0ff"/>
+      <stop offset="100%" stop-color="#8957e5"/>
+    </linearGradient>
+    <linearGradient id="coreEmerald" x1="27" y1="32" x2="37" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7ee787"/>
+      <stop offset="100%" stop-color="#2ea043"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile container -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tileBg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" stroke="#303d52" stroke-width="1.5"/>
+
+  <!-- Outer Aegis Shield -->
+  <path d="M32 7.5L52.5 15V31.2C52.5 44.3 43.6 53.3 32 57.2C20.4 53.3 11.5 44.3 11.5 31.2V15L32 7.5Z"
+        fill="url(#shieldFill)" stroke="url(#shieldStroke)" stroke-width="3" stroke-linejoin="round"/>
+
+  <!-- Inner Sentinel Orbit Accent -->
+  <path d="M32 12.4L47.8 18.2V31C47.8 41.3 40.9 48.5 32 51.9C23.1 48.5 16.2 41.3 16.2 31V18.2L32 12.4Z"
+        stroke="#79c0ff" stroke-opacity="0.24" stroke-width="1.2" stroke-linejoin="round"/>
+
+  <!-- Twin-Blade 'A' Armor Crest -->
+  <path d="M32 16.2L19.6 44.5H25.8L32 29.3V16.2Z" fill="url(#bladeLeft)"/>
+  <path d="M32 16.2L44.4 44.5H38.2L32 29.3V16.2Z" fill="url(#bladeRight)"/>
+
+  <!-- Core Defense Diamond & Pulse -->
+  <path d="M32 32.2L38 38.2L32 44.2L26 38.2L32 32.2Z" fill="url(#coreEmerald)"/>
+  <circle cx="32" cy="38.2" r="2.1" fill="#0b1018"/>
+  <circle cx="32" cy="38.2" r="1.05" fill="#e6edf3"/>
+</svg>

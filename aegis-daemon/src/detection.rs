@@ -78,6 +78,188 @@ struct LeakyBucket {
     in_cooldown: bool,
     /// Cooldown until
     cooldown_until: Option<Instant>,
+    /// Bounded forensic evidence collected during the current bucket window
+    forensics: ForensicSummary,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ForensicSummary {
+    sites: HashMap<String, usize>,
+    log_paths: HashMap<String, usize>,
+    status_codes: HashMap<String, usize>,
+    methods: HashMap<String, usize>,
+    users: HashMap<String, usize>,
+    sample_requests: VecDeque<String>,
+    event_count: u64,
+    last_snippet: Option<String>,
+}
+
+impl ForensicSummary {
+    fn bump_map(map: &mut HashMap<String, usize>, key: &str, max_keys: usize) {
+        if let Some(cnt) = map.get_mut(key) {
+            *cnt += 1;
+        } else if map.len() < max_keys {
+            map.insert(key.to_string(), 1);
+        }
+    }
+
+    fn format_top(map: &HashMap<String, usize>, limit: usize) -> String {
+        let mut items: Vec<(&String, &usize)> = map.iter().collect();
+        items.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        if items.len() == 1 && *items[0].1 == 1 {
+            return items[0].0.clone();
+        }
+        items
+            .into_iter()
+            .take(limit)
+            .map(|(k, v)| {
+                if map.len() == 1 && *v > 0 {
+                    format!("{} ({})", k, v)
+                } else {
+                    format!("{} ({})", k, v)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn format_site_summary(map: &HashMap<String, usize>) -> String {
+        let mut items: Vec<(&String, &usize)> = map.iter().collect();
+        items.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        items
+            .into_iter()
+            .take(3)
+            .map(|(k, _)| k.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn truncate(s: &str, max_chars: usize) -> String {
+        if s.chars().count() <= max_chars {
+            return s.to_string();
+        }
+        let mut out: String = s.chars().take(max_chars.saturating_sub(3)).collect();
+        out.push_str("...");
+        out
+    }
+
+    fn record_event(&mut self, event: &SecurityEvent) {
+        self.event_count += 1;
+
+        if let Some(site) = event
+            .extracted
+            .service
+            .as_deref()
+            .or_else(|| event.extracted.tags.get("site").map(String::as_str))
+            .filter(|s| !s.is_empty())
+        {
+            Self::bump_map(&mut self.sites, site, 20);
+        }
+
+        let source_path = match &event.source {
+            EventSource::File { path, .. } => Some(path.as_str()),
+            EventSource::Filesystem { path, .. } => Some(path.as_str()),
+            EventSource::Http { .. } => Some("inline-waf"),
+            _ => event.extracted.tags.get("log_path").map(String::as_str),
+        };
+        if let Some(lp) = source_path.filter(|s| !s.is_empty()) {
+            Self::bump_map(&mut self.log_paths, lp, 20);
+        }
+
+        if let Some(code) = event.extracted.status_code {
+            Self::bump_map(&mut self.status_codes, &code.to_string(), 20);
+        }
+        if let Some(method) = &event.extracted.method {
+            Self::bump_map(&mut self.methods, method, 12);
+        }
+        if let Some(user) = event.extracted.user_id.as_deref().filter(|u| !u.is_empty()) {
+            Self::bump_map(&mut self.users, user, 30);
+        }
+
+        let sample = match (&event.extracted.method, &event.extracted.path) {
+            (Some(method), Some(path)) => {
+                if let Some(code) = event.extracted.status_code {
+                    Some(Self::truncate(&format!("{} {} -> {}", method, path, code), 180))
+                } else {
+                    Some(Self::truncate(&format!("{} {}", method, path), 180))
+                }
+            }
+            (None, Some(path)) => {
+                if let aegis_common::EventPayload::FileEvent(fe) = &event.payload {
+                    Some(Self::truncate(&format!("{:?} {}", fe.event_type, path), 180))
+                } else if let Some(code) = event.extracted.status_code {
+                    Some(Self::truncate(&format!("{} -> {}", path, code), 180))
+                } else {
+                    Some(Self::truncate(path, 180))
+                }
+            }
+            _ => match &event.payload {
+                aegis_common::EventPayload::HttpRequest(req) => {
+                    Some(Self::truncate(&format!("{} {}", req.method, req.uri), 180))
+                }
+                aegis_common::EventPayload::Text(line) => {
+                    let clean = line.trim();
+                    if clean.is_empty() {
+                        None
+                    } else {
+                        Some(Self::truncate(clean, 180))
+                    }
+                }
+                aegis_common::EventPayload::ProcessEvent(p) => {
+                    Some(Self::truncate(&format!("{} {}", p.exe, p.args.join(" ")), 180))
+                }
+                _ => None,
+            },
+        };
+
+        if let Some(s) = sample {
+            self.last_snippet = Some(s.clone());
+            if !self.sample_requests.iter().any(|existing| existing == &s) {
+                if self.sample_requests.len() >= 10 {
+                    self.sample_requests.pop_front();
+                }
+                self.sample_requests.push_back(s);
+            }
+        }
+    }
+
+    fn to_metadata(&self) -> HashMap<String, String> {
+        let mut meta = HashMap::new();
+        if !self.sites.is_empty() {
+            meta.insert("site".to_string(), Self::format_site_summary(&self.sites));
+        }
+        if !self.log_paths.is_empty() {
+            meta.insert("log_path".to_string(), Self::format_site_summary(&self.log_paths));
+        }
+        if !self.status_codes.is_empty() {
+            meta.insert("status_codes".to_string(), Self::format_top(&self.status_codes, 8));
+        }
+        if !self.users.is_empty() {
+            meta.insert("users".to_string(), Self::format_top(&self.users, 8));
+        }
+        if !self.sample_requests.is_empty() {
+            let samples: Vec<&String> = self.sample_requests.iter().collect();
+            if let Ok(json) = serde_json::to_string(&samples) {
+                meta.insert("sample_requests".to_string(), json);
+            }
+        }
+        if let Some(last) = &self.last_snippet {
+            meta.insert("last_sample".to_string(), last.clone());
+        }
+        let payload = serde_json::json!({
+            "sites": &self.sites,
+            "log_paths": &self.log_paths,
+            "status_codes": &self.status_codes,
+            "methods": &self.methods,
+            "users": &self.users,
+            "sample_requests": &self.sample_requests,
+            "event_count": self.event_count,
+        });
+        if let Ok(json) = serde_json::to_string(&payload) {
+            meta.insert("forensics_json".to_string(), json);
+        }
+        meta
+    }
 }
 
 /// Bucket key for grouping
@@ -126,6 +308,7 @@ pub struct BucketEvaluation {
     pub distinct_count: Option<u64>,
     pub should_create_alert: bool,
     pub alert_message: Option<String>,
+    pub forensics_metadata: HashMap<String, String>,
 }
 
 /// Main detection engine
@@ -141,6 +324,8 @@ pub struct DetectionEngine {
     scenarios: Arc<RwLock<HashMap<String, ScenarioConfig>>>,
     /// Scenario runtime states
     scenario_states: Arc<DashMap<String, ScenarioState>>,
+    /// Scenario forensic evidence keyed by "{scenario_id}:{source_ip}"
+    scenario_forensics: Arc<DashMap<String, ForensicSummary>>,
     /// Parsers for event normalization
     parsers: Arc<RwLock<HashMap<String, Parser>>>,
     /// Alert sender
@@ -232,6 +417,7 @@ impl DetectionEngine {
             rules: Arc::new(RwLock::new(HashMap::new())),
             scenarios: Arc::new(RwLock::new(HashMap::new())),
             scenario_states: Arc::new(DashMap::new()),
+            scenario_forensics: Arc::new(DashMap::new()),
             parsers: Arc::new(RwLock::new(HashMap::new())),
             alert_tx,
             decision_tx,
@@ -289,6 +475,7 @@ impl DetectionEngine {
                     bucket.cooldown_until = None;
                     bucket.level = 0.0;
                     bucket.events.clear();
+                    bucket.forensics = ForensicSummary::default();
                     if let Some(ref mut dt) = bucket.distinct_tracker {
                         dt.values.clear();
                     }
@@ -296,6 +483,7 @@ impl DetectionEngine {
             }
             let suffix = format!(":{}", ip);
             self.scenario_states.retain(|k, _| !k.ends_with(&suffix));
+            self.scenario_forensics.retain(|k, _| !k.ends_with(&suffix));
         }
     }
 
@@ -536,6 +724,7 @@ impl DetectionEngine {
             if expired {
                 drop(state_ref);
                 self.scenario_states.remove(&scenario_key);
+                self.scenario_forensics.remove(&scenario_key);
                 state_ref = self
                     .scenario_states
                     .entry(scenario_key.clone())
@@ -547,6 +736,7 @@ impl DetectionEngine {
                     });
             }
 
+            let mut stage_hit = false;
             let mut triggered_now = false;
             {
                 let state = state_ref.value_mut();
@@ -581,6 +771,7 @@ impl DetectionEngine {
                     });
 
                     if prereqs_met {
+                        stage_hit = true;
                         if state.completed_stages.is_empty() {
                             state.started_at = now;
                         }
@@ -600,10 +791,24 @@ impl DetectionEngine {
             }
             drop(state_ref);
 
+            if stage_hit {
+                self.scenario_forensics
+                    .entry(scenario_key.clone())
+                    .or_default()
+                    .record_event(event);
+            }
+
             if triggered_now {
                 let alert_id = Uuid::new_v4();
                 let mut first_decision_id = None;
                 let mut pending_decisions = Vec::with_capacity(scenario.actions.len());
+                let forensic_meta = self
+                    .scenario_forensics
+                    .get(&scenario_key)
+                    .map(|f| f.to_metadata())
+                    .unwrap_or_default();
+                let mut alert_metadata = scenario.metadata.clone();
+                alert_metadata.extend(forensic_meta.clone());
 
                 for action in &scenario.actions {
                     let decision = Decision {
@@ -621,6 +826,7 @@ impl DetectionEngine {
                         source: aegis_common::DecisionSource::Local,
                         enforced: false,
                         enforcement_results: HashMap::new(),
+                        metadata: forensic_meta.clone(),
                     };
                     if first_decision_id.is_none() {
                         first_decision_id = Some(decision.id);
@@ -642,7 +848,7 @@ impl DetectionEngine {
                         scenario.name, source_ip
                     ),
                     events: vec![event.id],
-                    metadata: scenario.metadata.clone(),
+                    metadata: alert_metadata,
                     decision_id: first_decision_id,
                 };
 
@@ -727,6 +933,7 @@ impl DetectionEngine {
             rule_id: rule.id.clone(),
             in_cooldown: false,
             cooldown_until: None,
+            forensics: ForensicSummary::default(),
         };
 
         self.buckets.insert(key.clone(), bucket);
@@ -750,6 +957,7 @@ impl DetectionEngine {
             if bucket.cooldown_until.map_or(false, |until| now >= until) {
                 bucket.in_cooldown = false;
                 bucket.cooldown_until = None;
+                bucket.forensics = ForensicSummary::default();
             } else {
                 return BucketEvaluation {
                     triggered: false,
@@ -759,12 +967,14 @@ impl DetectionEngine {
                     distinct_count: None,
                     should_create_alert: false,
                     alert_message: None,
+                    forensics_metadata: HashMap::new(),
                 };
             }
         }
 
-        // Add event
+        // Add event & capture forensic context
         bucket.level += 1.0;
+        bucket.forensics.record_event(event);
         bucket.events.push_back(BucketEvent {
             timestamp: now,
             distinct_value: None, // Will be set if distinct tracking enabled
@@ -807,6 +1017,7 @@ impl DetectionEngine {
                     distinct_count,
                     should_create_alert: true,
                     alert_message: Some(format!("Distinct {} threshold exceeded: {} >= {}", tracker.field, tracker.values.len(), tracker.threshold)),
+                    forensics_metadata: bucket.forensics.to_metadata(),
                 };
             }
         }
@@ -827,6 +1038,11 @@ impl DetectionEngine {
             } else {
                 None
             },
+            forensics_metadata: if triggered {
+                bucket.forensics.to_metadata()
+            } else {
+                HashMap::new()
+            },
         }
     }
 
@@ -846,6 +1062,9 @@ impl DetectionEngine {
 
     /// Create alert from evaluation
     fn create_alert(&self, event: &SecurityEvent, rule: &BehavioralRule, eval: &BucketEvaluation) -> Alert {
+        let mut metadata = rule.metadata.clone();
+        metadata.extend(eval.forensics_metadata.clone());
+
         Alert {
             id: Uuid::new_v4(),
             timestamp: chrono::Utc::now(),
@@ -857,7 +1076,7 @@ impl DetectionEngine {
             dest_ip: event.extracted.dest_ip,
             message: eval.alert_message.clone().unwrap_or_else(|| format!("Rule '{}' triggered", rule.name)),
             events: vec![event.id],
-            metadata: HashMap::new(),
+            metadata,
             decision_id: None,
         }
     }
@@ -906,6 +1125,7 @@ impl DetectionEngine {
             source: DecisionSource::Local,
             enforced: false,
             enforcement_results: HashMap::new(),
+            metadata: eval.forensics_metadata.clone(),
         })
     }
 
@@ -1514,5 +1734,63 @@ mod tests {
         engine.clear_target_cooldown(&DecisionTarget::Ip { ip: rev_ip });
         let repeat_alerts = engine.process_event(&rev_event).await.unwrap();
         assert!(repeat_alerts.iter().any(|a| a.rule_id == "reverse-shell-c2"));
+    }
+
+    #[tokio::test]
+    async fn alert_and_decision_carry_aggregated_http_forensics() {
+        let (alert_tx, mut alert_rx) = mpsc::channel(32);
+        let (decision_tx, mut decision_rx) = mpsc::channel(32);
+        let engine = DetectionEngine::new(EngineConfig::default(), alert_tx, decision_tx);
+
+        let flood_yaml = include_str!("../../aegis-rules/rules/http-4xx-flood.yaml");
+        engine.add_rule(serde_yaml::from_str(flood_yaml).unwrap());
+
+        let ip: IpAddr = "34.97.66.243".parse().unwrap();
+        for i in 0..50usize {
+            let path = format!("/.env.probe{}", i);
+            let ev = SecurityEvent {
+                id: Uuid::new_v4(),
+                timestamp: Utc::now(),
+                ingested_at: Utc::now(),
+                source: EventSource::File {
+                    path: "/var/log/apache2/breachhunters-access.log".to_string(),
+                    line_number: i as u64 + 1,
+                },
+                category: EventCategory::WebAttack,
+                payload: EventPayload::Text(format!("GET {} -> 404", path)),
+                extracted: ExtractedFields {
+                    source_ip: Some(ip),
+                    service: Some("breachhunters.com".to_string()),
+                    method: Some("GET".to_string()),
+                    path: Some(path),
+                    status_code: Some(404),
+                    ..Default::default()
+                },
+                enrichment: None,
+            };
+            engine.process_event(&ev).await.unwrap();
+        }
+
+        let alert = alert_rx.try_recv().expect("expected http-4xx-flood alert");
+        let decision = decision_rx
+            .try_recv()
+            .expect("expected http-4xx-flood decision");
+
+        assert_eq!(
+            alert.metadata.get("site").map(String::as_str),
+            Some("breachhunters.com")
+        );
+        assert_eq!(
+            alert.metadata.get("status_codes").map(String::as_str),
+            Some("404 (50)")
+        );
+        assert!(alert
+            .metadata
+            .get("sample_requests")
+            .map_or(false, |s| s.contains("/.env.probe")));
+        assert_eq!(
+            decision.metadata.get("site").map(String::as_str),
+            Some("breachhunters.com")
+        );
     }
 }

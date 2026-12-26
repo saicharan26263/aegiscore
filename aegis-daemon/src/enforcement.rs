@@ -1,5 +1,6 @@
 //! Enforcement Manager - Handles decision enforcement via eBPF and fallback backends
 
+use crate::storage::StateStore;
 use aegis_common::{BouncerType, Decision, DecisionAction, DecisionTarget, EnforcementResult};
 use aegis_ebpf::FallbackManager;
 use anyhow::Result;
@@ -20,6 +21,7 @@ pub struct EnforcementManager {
     remove_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Decision>>>,
     active_decisions: Arc<DashMap<uuid::Uuid, Decision>>,
     fallback_manager: Arc<FallbackManager>,
+    state_store: Option<Arc<StateStore>>,
     shutdown_tx: tokio::sync::broadcast::Sender<()>,
 }
 
@@ -50,8 +52,15 @@ impl EnforcementManager {
             remove_rx: Arc::new(tokio::sync::Mutex::new(remove_rx)),
             active_decisions: Arc::new(DashMap::new()),
             fallback_manager,
+            state_store: None,
             shutdown_tx,
         })
+    }
+
+    /// Attach a persistent redb store for decision lifecycle updates.
+    pub fn with_state_store(mut self, store: Option<Arc<StateStore>>) -> Self {
+        self.state_store = store;
+        self
     }
 
     pub fn active_decisions(&self) -> Arc<DashMap<uuid::Uuid, Decision>> {
@@ -68,6 +77,7 @@ impl EnforcementManager {
         let active_decisions = self.active_decisions.clone();
         let fallback_manager = self.fallback_manager.clone();
         let allowlist = self.allowlist.clone();
+        let state_store = self.state_store.clone();
         let shutdown_rx = self.shutdown_tx.subscribe();
 
         tokio::spawn(async move {
@@ -77,12 +87,17 @@ impl EnforcementManager {
             loop {
                 tokio::select! {
                     Some(decision) = decision_rx.recv() => {
-                        if let Err(e) = Self::enforce_decision(&decision, &active_decisions, &fallback_manager, &allowlist).await {
+                        if let Err(e) = Self::enforce_decision(&decision, &active_decisions, &fallback_manager, &allowlist, state_store.as_deref()).await {
                             error!("Failed to enforce decision: {}", e);
                         }
                     }
                     Some(decision) = remove_rx.recv() => {
                         active_decisions.remove(&decision.id);
+                        if let Some(store) = &state_store {
+                            if let Err(e) = store.remove_decision(decision.id) {
+                                warn!("Failed to remove decision {} from state store: {}", decision.id, e);
+                            }
+                        }
                         if matches!(decision.action, DecisionAction::Allow | DecisionAction::Alert) {
                             continue;
                         }
@@ -130,6 +145,7 @@ impl EnforcementManager {
         active_decisions: &DashMap<uuid::Uuid, Decision>,
         fallback_manager: &FallbackManager,
         allowlist: &[IpNet],
+        state_store: Option<&StateStore>,
     ) -> Result<()> {
         if !matches!(decision.action, DecisionAction::Allow | DecisionAction::Alert)
             && Self::is_allowlisted(&decision.target, allowlist)
@@ -168,7 +184,14 @@ impl EnforcementManager {
             }
         }
 
-        active_decisions.insert(decision.id, decision);
+        active_decisions.insert(decision.id, decision.clone());
+        if let Some(store) = state_store {
+            if !matches!(decision.action, DecisionAction::Allow) {
+                if let Err(e) = store.save_decision(&decision) {
+                    warn!("Failed to persist enforced decision {}: {}", decision.id, e);
+                }
+            }
+        }
 
         Ok(())
     }
@@ -176,6 +199,7 @@ impl EnforcementManager {
     async fn start_expiration_checker(&self) {
         let active_decisions = self.active_decisions.clone();
         let fallback_manager = self.fallback_manager.clone();
+        let state_store = self.state_store.clone();
         let shutdown_rx = self.shutdown_tx.subscribe();
 
         tokio::spawn(async move {
@@ -207,6 +231,9 @@ impl EnforcementManager {
                                 info!("Decision {} expired, removing enforcement", id);
                                 let _ = fallback_manager.remove_decision(&decision).await;
                             }
+                            if let Some(store) = &state_store {
+                                let _ = store.remove_decision(id);
+                            }
                         }
                     }
                     _ = shutdown_rx.recv() => break,
@@ -222,6 +249,9 @@ impl EnforcementManager {
     pub async fn remove_decision(&self, id: uuid::Uuid) -> Result<()> {
         if let Some((_, decision)) = self.active_decisions.remove(&id) {
             self.fallback_manager.remove_decision(&decision).await?;
+        }
+        if let Some(store) = &self.state_store {
+            let _ = store.remove_decision(id);
         }
         Ok(())
     }

@@ -123,6 +123,7 @@ impl ThreatFeedIngestor {
                 source: DecisionSource::CommunityFeed,
                 enforced: false,
                 enforcement_results: HashMap::new(),
+                metadata: HashMap::new(),
             };
 
             if tx.send(decision).await.is_err() {

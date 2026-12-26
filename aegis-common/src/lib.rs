@@ -286,6 +286,9 @@ pub struct Decision {
     pub enforced: bool,
     /// Enforcement results per bouncer
     pub enforcement_results: HashMap<String, EnforcementResult>,
+    /// Forensic and attribution metadata (target site, sample paths, users, status codes)
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub metadata: HashMap<String, String>,
 }
 
 /// Action to take
@@ -745,6 +748,36 @@ pub struct DaemonConfig {
     pub ui: UiConfig,
     pub logging: LoggingConfig,
     pub threat_feeds: Option<Vec<FeedConfig>>,
+    #[serde(default)]
+    pub storage: Option<StorageConfig>,
+}
+
+/// Persistent local state configuration (alerts and active decisions stored in redb)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageConfig {
+    #[serde(default = "default_storage_enabled")]
+    pub enabled: bool,
+    pub path: Option<String>,
+    #[serde(default = "default_max_persisted_alerts")]
+    pub max_alerts: usize,
+}
+
+fn default_storage_enabled() -> bool {
+    true
+}
+
+fn default_max_persisted_alerts() -> usize {
+    5000
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: None,
+            max_alerts: default_max_persisted_alerts(),
+        }
+    }
 }
 
 /// Daemon operating mode
@@ -920,6 +953,7 @@ impl Default for DaemonConfig {
                 max_files: 10,
             },
             threat_feeds: None,
+            storage: None,
         }
     }
 }

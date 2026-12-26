@@ -98,6 +98,11 @@ format = "json"
 file = "${WORK_DIR}/aegiscore.log"
 max_size = 10485760
 max_files = 3
+
+[storage]
+enabled = true
+path = "${WORK_DIR}/state.redb"
+max_alerts = 500
 EOF
 
 echo "=== Starting daemon: ${DAEMON_BIN} --mode standalone --config ${WORK_DIR}/aegiscore.toml ==="
@@ -217,4 +222,42 @@ fi
 echo "PASS: Test 5 (Manual block & unblock)"
 
 echo ""
-echo "ALL 5 E2E TESTS PASSED!"
+echo "=== Test 6: Forensic Context & Restart Persistence (redb) ==="
+ALERTS_JSON="$(curl -s "${API_URL}/api/v1/alerts")"
+if ! echo "${ALERTS_JSON}" | grep -q '"site":"sshd"' || ! echo "${ALERTS_JSON}" | grep -q '"users":"admin ('; then
+    echo "FAIL: Expected forensic site/users metadata in alerts JSON: ${ALERTS_JSON}" >&2
+    exit 1
+fi
+
+kill -TERM "${DAEMON_PID}"
+wait "${DAEMON_PID}" 2>/dev/null || true
+
+"${DAEMON_BIN}" --mode standalone --config "${WORK_DIR}/aegiscore.toml" >"${WORK_DIR}/daemon2.stdout.log" 2>&1 &
+DAEMON_PID=$!
+
+for i in $(seq 1 60); do
+    if curl -fsS "${API_URL}/api/v1/health" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.25
+done
+sleep 1
+
+RESTORED_ALERTS="$("${CLI_BIN}" --api-url "${API_URL}" alerts)"
+RESTORED_DECISIONS="$("${CLI_BIN}" --api-url "${API_URL}" decisions list)"
+if ! echo "${RESTORED_ALERTS}" | grep -q "198.51.100.42"; then
+    echo "FAIL: Alerts did not persist across restart" >&2
+    exit 1
+fi
+if ! echo "${RESTORED_DECISIONS}" | grep -q "198.51.100.42"; then
+    echo "FAIL: Active decision 198.51.100.42 did not persist across restart" >&2
+    exit 1
+fi
+if command -v nft >/dev/null 2>&1 && ! nft list table inet aegiscore 2>/dev/null | grep -q "198.51.100.42"; then
+    echo "FAIL: Persisted block 198.51.100.42 was not re-enforced in nftables after restart" >&2
+    exit 1
+fi
+echo "PASS: Test 6 (Forensic metadata & redb restart persistence)"
+
+echo ""
+echo "ALL 6 E2E TESTS PASSED!"

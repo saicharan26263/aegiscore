@@ -60,6 +60,18 @@ impl WafManager {
                 .map(|ip| DecisionTarget::Ip { ip })
                 .unwrap_or_else(|| DecisionTarget::Ip { ip: "0.0.0.0".parse().unwrap() });
 
+            let mut metadata = std::collections::HashMap::new();
+            if let aegis_common::EventPayload::HttpRequest(req) = &event.payload {
+                let site = req.host.clone().unwrap_or_else(|| "waf".to_string());
+                metadata.insert("site".to_string(), site);
+                metadata.insert("log_path".to_string(), "inline-waf".to_string());
+                metadata.insert(
+                    "sample_requests".to_string(),
+                    serde_json::to_string(&vec![format!("{} {}", req.method, req.uri)])
+                        .unwrap_or_default(),
+                );
+            }
+
             let decision = Decision {
                 id: Uuid::new_v4(),
                 alert_id: Uuid::new_v4(),
@@ -73,6 +85,7 @@ impl WafManager {
                 source: DecisionSource::Local,
                 enforced: false,
                 enforcement_results: std::collections::HashMap::new(),
+                metadata,
             };
 
             if let Err(e) = self.decision_tx.try_send(decision) {

@@ -9,8 +9,9 @@ use chrono::Utc;
 use notify::{Config, Event as NotifyEvent, RecommendedWatcher, RecursiveMode, Watcher};
 use once_cell::sync::Lazy;
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader};
 use tokio::process::Command;
@@ -36,12 +37,18 @@ static HTTP_ACCESS_REGEX: Lazy<Regex> = Lazy::new(|| {
         .expect("valid HTTP access regex")
 });
 
+static VHOST_LOG_PREFIX_REGEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}):\d+\s+(?:\d{1,3}\.){3}\d{1,3}\b")
+        .expect("valid vhost prefix regex")
+});
+
 pub struct IngestionManager {
     config: IngestionConfig,
     /// Parsed log lines are security events and must reach the detection engine.
     event_tx: mpsc::Sender<SecurityEvent>,
     /// FIM and other ingestion-originated alerts.
     alert_tx: mpsc::Sender<aegis_common::Alert>,
+    site_map: Arc<HashMap<String, String>>,
     watchers: Vec<RecommendedWatcher>,
     shutdown_tx: tokio::sync::broadcast::Sender<()>,
 }
@@ -53,10 +60,12 @@ impl IngestionManager {
         alert_tx: mpsc::Sender<aegis_common::Alert>,
     ) -> Result<Self> {
         let (shutdown_tx, _) = tokio::sync::broadcast::channel(1);
+        let site_map = Arc::new(discover_webserver_sites());
         Ok(Self {
             config,
             event_tx,
             alert_tx,
+            site_map,
             watchers: Vec::new(),
             shutdown_tx,
         })
@@ -106,10 +115,12 @@ impl IngestionManager {
 
     async fn start_file_tailing(&mut self) -> Result<()> {
         let event_tx = self.event_tx.clone();
+        let site_map = self.site_map.clone();
 
         for path_str in &self.config.log_paths {
             let path = PathBuf::from(path_str);
             let event_tx = event_tx.clone();
+            let site_map = site_map.clone();
             let mut shutdown_rx = self.shutdown_tx.subscribe();
 
             if path.is_dir() {
@@ -126,6 +137,7 @@ impl IngestionManager {
                             tokio::spawn(Self::tail_file(
                                 file_path,
                                 event_tx.clone(),
+                                site_map.clone(),
                                 task_shutdown.resubscribe(),
                                 initial_pos,
                             ));
@@ -155,6 +167,7 @@ impl IngestionManager {
                                         tokio::spawn(Self::tail_file(
                                             p,
                                             event_tx.clone(),
+                                            site_map.clone(),
                                             task_shutdown.resubscribe(),
                                             0,
                                         ));
@@ -168,7 +181,13 @@ impl IngestionManager {
             } else {
                 // Tail single file from its current EOF at startup
                 let initial_pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                tokio::spawn(Self::tail_file(path.clone(), event_tx, shutdown_rx, initial_pos));
+                tokio::spawn(Self::tail_file(
+                    path.clone(),
+                    event_tx,
+                    site_map,
+                    shutdown_rx,
+                    initial_pos,
+                ));
             }
         }
 
@@ -178,6 +197,7 @@ impl IngestionManager {
     async fn tail_file(
         path: PathBuf,
         event_tx: mpsc::Sender<SecurityEvent>,
+        site_map: Arc<HashMap<String, String>>,
         mut shutdown_rx: tokio::sync::broadcast::Receiver<()>,
         mut position: u64,
     ) {
@@ -235,7 +255,7 @@ impl IngestionManager {
             while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
                 let trimmed = line.trim();
                 if !trimmed.is_empty() {
-                    if let Ok(event) = Self::parse_log_line(&path, trimmed, position) {
+                    if let Ok(event) = Self::parse_log_line_with_sites(&path, trimmed, position, &site_map) {
                         debug!("Tailed log event {} from {}", event.id, path.display());
                         let _ = event_tx.send(event).await;
                     }
@@ -247,7 +267,18 @@ impl IngestionManager {
         }
     }
 
+    #[allow(dead_code)]
     fn parse_log_line(path: &PathBuf, line: &str, line_number: u64) -> Result<SecurityEvent> {
+        let empty = HashMap::new();
+        Self::parse_log_line_with_sites(path, line, line_number, &empty)
+    }
+
+    fn parse_log_line_with_sites(
+        path: &PathBuf,
+        line: &str,
+        line_number: u64,
+        site_map: &HashMap<String, String>,
+    ) -> Result<SecurityEvent> {
         // Basic syslog/CEF parsing - would be extended with grok patterns
         let now = Utc::now();
 
@@ -294,13 +325,22 @@ impl IngestionManager {
             EventCategory::WebAttack
         } else if path_str.contains("firewall") || path_str.contains("iptables") {
             EventCategory::NetworkConnection
-        } else if line.contains("sshd[") || line.contains("sudo:") || line.contains("pam_unix(") {
+        } else if line.contains("sshd[") || line.contains("sshd-session[") || line.contains("sudo:") || line.contains("pam_unix(") {
             EventCategory::Authentication
         } else if event.extracted.status_code.is_some() {
             EventCategory::WebAttack
         } else {
             EventCategory::Unknown
         };
+
+        event.extracted.service = derive_service_name(path, line, site_map);
+        event
+            .extracted
+            .tags
+            .insert("log_path".to_string(), path_str.to_string());
+        if let Some(svc) = &event.extracted.service {
+            event.extracted.tags.insert("site".to_string(), svc.clone());
+        }
 
         Ok(event)
     }
@@ -344,6 +384,7 @@ impl IngestionManager {
         }
 
         let event_tx = self.event_tx.clone();
+        let site_map = self.site_map.clone();
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         let units = self.config.journal_units.clone();
 
@@ -399,7 +440,12 @@ impl IngestionManager {
                                     let trimmed = line.trim();
                                     if !trimmed.is_empty() {
                                         line_num = line_num.saturating_add(1);
-                                        if let Ok(event) = Self::parse_log_line(&journal_source, trimmed, line_num) {
+                                        if let Ok(event) = Self::parse_log_line_with_sites(
+                                            &journal_source,
+                                            trimmed,
+                                            line_num,
+                                            &site_map,
+                                        ) {
                                             let _ = event_tx.send(event).await;
                                         }
                                     }
@@ -505,7 +551,12 @@ impl IngestionManager {
                                     fs_event_type, path_str
                                 )),
                                 extracted: ExtractedFields {
+                                    service: Some("filesystem".to_string()),
                                     path: Some(path_str.clone()),
+                                    tags: HashMap::from([
+                                        ("site".to_string(), "filesystem".to_string()),
+                                        ("log_path".to_string(), path_str.clone()),
+                                    ]),
                                     ..Default::default()
                                 },
                                 enrichment: None,
@@ -523,10 +574,19 @@ impl IngestionManager {
                                 dest_ip: None,
                                 message: format!("Watched file modified: {}", path_str),
                                 events: vec![sec_event.id],
-                                metadata: std::collections::HashMap::from([(
-                                    "path".to_string(),
-                                    path_str,
-                                )]),
+                                metadata: HashMap::from([
+                                    ("site".to_string(), "filesystem".to_string()),
+                                    ("log_path".to_string(), path_str.clone()),
+                                    ("path".to_string(), path_str.clone()),
+                                    (
+                                        "sample_requests".to_string(),
+                                        serde_json::to_string(&vec![format!(
+                                            "{:?} {}",
+                                            fs_event_type, path_str
+                                        )])
+                                        .unwrap_or_default(),
+                                    ),
+                                ]),
                                 decision_id: None,
                             };
                             let _ = alert_tx.try_send(alert);
@@ -614,6 +674,125 @@ fn expand_fim_paths(patterns: &[String]) -> Vec<PathBuf> {
     }
 
     results
+}
+
+/// Inspect enabled Apache/Nginx vhost configs once at startup to map log files to ServerName domains.
+fn discover_webserver_sites() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for dir in ["/etc/apache2/sites-enabled", "/etc/nginx/sites-enabled"] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            if let Ok(content) = std::fs::read_to_string(&p) {
+                parse_vhost_log_mappings(&content, &mut map);
+            }
+        }
+    }
+    map
+}
+
+fn parse_vhost_log_mappings(content: &str, out: &mut HashMap<String, String>) {
+    let mut current_server: Option<String> = None;
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.is_empty() {
+            continue;
+        }
+        let key = tokens[0].to_ascii_lowercase();
+        if matches!(key.as_str(), "servername" | "server_name") {
+            for candidate in tokens.iter().skip(1) {
+                let clean = candidate.trim_end_matches(';');
+                if !clean.is_empty() && clean != "_" && clean != "localhost" {
+                    current_server = Some(clean.to_string());
+                    break;
+                }
+            }
+        } else if matches!(key.as_str(), "customlog" | "access_log") {
+            if let Some(raw_log_path) = tokens.get(1) {
+                let resolved = raw_log_path
+                    .trim_matches('"')
+                    .trim_end_matches(';')
+                    .replace("${APACHE_LOG_DIR}", "/var/log/apache2");
+                if let Some(site) = &current_server {
+                    out.insert(resolved.clone(), site.clone());
+                    if let Some(file_name) = Path::new(&resolved).file_name().and_then(|s| s.to_str()) {
+                        // Prefer specific site names over generic defaults when multiple vhosts share access.log
+                        out.entry(file_name.to_string()).or_insert_with(|| site.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn derive_service_name(
+    path: &Path,
+    line: &str,
+    site_map: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(caps) = VHOST_LOG_PREFIX_REGEX.captures(line) {
+        if let Some(host) = caps.get(1) {
+            return Some(host.as_str().to_string());
+        }
+    }
+
+    let full = path.to_string_lossy();
+    if let Some(site) = site_map.get(full.as_ref()) {
+        return Some(site.clone());
+    }
+    if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+        if let Some(site) = site_map.get(file_name) {
+            return Some(site.clone());
+        }
+        let lower = file_name.to_ascii_lowercase();
+        for suffix in [
+            "-ssl-access.log",
+            "-ssl_access.log",
+            "_ssl_access.log",
+            "-access.log",
+            "_access.log",
+            ".access.log",
+            "-error.log",
+            "_error.log",
+        ] {
+            if let Some(prefix) = lower.strip_suffix(suffix) {
+                if !prefix.is_empty() && prefix != "other_vhosts" {
+                    return Some(prefix.to_string());
+                }
+            }
+        }
+        if lower == "access.log" || lower == "error.log" {
+            if let Some(parent) = path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()) {
+                return Some(parent.to_string());
+            }
+        }
+    }
+
+    if line.contains("sshd[") || line.contains("sshd-session[") {
+        return Some("sshd".to_string());
+    }
+    if line.contains("sudo:") {
+        return Some("sudo".to_string());
+    }
+    if full.contains("auth") || full.contains("secure") {
+        return Some("ssh/auth".to_string());
+    }
+    if full.contains("journald") {
+        return Some("journald".to_string());
+    }
+
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -724,5 +903,41 @@ mod tests {
 
         assert!(alert_rx.try_recv().is_ok(), "expected alert from journald short-iso lines");
         assert!(decision_rx.try_recv().is_ok(), "expected drop decision from journald short-iso lines");
+    }
+
+    #[test]
+    fn site_mapping_and_http_service_derivation_work() {
+        let mut map = HashMap::new();
+        let apache_conf = r#"
+<VirtualHost *:443>
+    ServerName breachhunters.com
+    CustomLog ${APACHE_LOG_DIR}/breachhunters-access.log combined
+</VirtualHost>
+<VirtualHost *:443>
+    ServerName sarika.breachhunters.com
+    CustomLog ${APACHE_LOG_DIR}/sarika-access.log combined
+</VirtualHost>
+"#;
+        parse_vhost_log_mappings(apache_conf, &mut map);
+
+        let bh_log = PathBuf::from("/var/log/apache2/breachhunters-access.log");
+        let line = r#"203.0.113.10 - - [26/Dec/2026:11:00:00 -0500] "GET /.env HTTP/1.1" 404 1085 "-" "curl/8.0""#;
+        let ev = IngestionManager::parse_log_line_with_sites(&bh_log, line, 1, &map).unwrap();
+        assert_eq!(ev.extracted.service.as_deref(), Some("breachhunters.com"));
+        assert_eq!(ev.extracted.path.as_deref(), Some("/.env"));
+        assert_eq!(ev.extracted.status_code, Some(404));
+        assert_eq!(
+            ev.extracted.tags.get("site").map(String::as_str),
+            Some("breachhunters.com")
+        );
+
+        let other_log = PathBuf::from("/var/log/apache2/other_vhosts_access.log");
+        let vhost_line = r#"gantas.invitation.breachhunters.com:443 20.199.182.223 - - [26/Dec/2026:11:00:00 -0500] "GET /wp-login.php HTTP/1.1" 503 500 "-" "bot""#;
+        let ev2 = IngestionManager::parse_log_line_with_sites(&other_log, vhost_line, 2, &map).unwrap();
+        assert_eq!(
+            ev2.extracted.service.as_deref(),
+            Some("gantas.invitation.breachhunters.com")
+        );
+        assert_eq!(ev2.extracted.source_ip, Some("20.199.182.223".parse().unwrap()));
     }
 }

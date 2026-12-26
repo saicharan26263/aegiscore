@@ -904,6 +904,7 @@ impl P2pManager {
                             source: DecisionSource::Peer,
                             enforced: false,
                             enforcement_results: HashMap::new(),
+                            metadata: HashMap::new(),
                         };
                         Self::accept_remote_decision(
                             decision,
@@ -936,6 +937,7 @@ impl P2pManager {
                         source: DecisionSource::Peer,
                         enforced: false,
                         enforcement_results: HashMap::new(),
+                        metadata: HashMap::new(),
                     };
                     Self::accept_remote_decision(
                         decision,
@@ -1715,6 +1717,7 @@ mod tests {
             source: DecisionSource::Local,
             enforced: false,
             enforcement_results: HashMap::new(),
+            metadata: HashMap::new(),
         };
 
         mgr_a.publish_decision(decision.clone()).await.unwrap();
@@ -1775,6 +1778,7 @@ mod tests {
             source: DecisionSource::Local,
             enforced: false,
             enforcement_results: HashMap::new(),
+            metadata: HashMap::new(),
         };
         mgr_c.publish_decision(spoofed).await.unwrap();
 

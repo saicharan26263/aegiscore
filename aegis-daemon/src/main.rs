@@ -8,6 +8,7 @@ use aegis_daemon::enforcement::EnforcementManager;
 use aegis_daemon::ingestion::IngestionManager;
 use aegis_daemon::metrics::MetricsServer;
 use aegis_daemon::rules;
+use aegis_daemon::storage::StateStore;
 use aegis_daemon::threat_feeds::{default_feeds, ThreatFeedIngestor};
 use aegis_daemon::waf::WafManager;
 #[cfg(feature = "ebpf")]
@@ -91,7 +92,7 @@ async fn main() -> Result<()> {
     info!("Starting AegisCore in {:?} mode", config.mode);
 
     // Create daemon
-    let mut daemon = Daemon::new(config).await?;
+    let mut daemon = Daemon::new(config, &args.config).await?;
 
     // Run daemon
     daemon.run().await?;
@@ -164,17 +165,99 @@ struct Daemon {
     enforcement_tx: mpsc::Sender<Decision>,
     ebpf_tx: Option<mpsc::Sender<Decision>>,
     alerts: Arc<RwLock<Vec<Alert>>>,
+    state_store: Option<Arc<StateStore>>,
+    restored_decisions: Vec<Decision>,
     shutdown_tx: tokio::sync::broadcast::Sender<()>,
 }
 
+fn resolve_state_db_path(config: &DaemonConfig, config_path: &std::path::Path) -> Option<PathBuf> {
+    if let Some(storage) = &config.storage {
+        if !storage.enabled {
+            return None;
+        }
+        if let Some(custom) = &storage.path {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+
+    let tmp_prefix = std::env::temp_dir();
+    if config_path.starts_with(&tmp_prefix) || config_path.starts_with("/tmp") {
+        if let Some(parent) = config_path.parent() {
+            return Some(parent.join("state.redb"));
+        }
+    }
+    if let Some(log_file) = &config.logging.file {
+        let log_path = std::path::Path::new(log_file);
+        if (log_path.starts_with(&tmp_prefix) || log_path.starts_with("/tmp"))
+            && log_path.parent().is_some()
+        {
+            return log_path.parent().map(|p| p.join("state.redb"));
+        }
+    }
+
+    Some(PathBuf::from("/var/lib/aegiscore/state.redb"))
+}
+
 impl Daemon {
-    async fn new(config: DaemonConfig) -> Result<Self> {
+    async fn new(config: DaemonConfig, config_path: &std::path::Path) -> Result<Self> {
         let (shutdown_tx, _) = tokio::sync::broadcast::channel(1);
         let (alert_tx, alert_rx) = mpsc::channel(1000);
         let (decision_tx, decision_rx) = mpsc::channel(1000);
         let (enforcement_tx, enforcement_rx) = mpsc::channel(1000);
         let (event_tx, event_rx) = mpsc::channel(1000);
-        let alerts = Arc::new(RwLock::new(Vec::new()));
+
+        let max_persisted_alerts = config
+            .storage
+            .as_ref()
+            .map(|s| s.max_alerts.max(1))
+            .unwrap_or(5000);
+
+        let state_store = match resolve_state_db_path(&config, config_path) {
+            Some(db_path) => match StateStore::open(&db_path, max_persisted_alerts) {
+                Ok(store) => {
+                    info!("Opened persistent state store at {}", store.path().display());
+                    Some(Arc::new(store))
+                }
+                Err(e) => {
+                    warn!(
+                        "Could not open persistent state store at {}: {}; continuing in memory-only mode",
+                        db_path.display(),
+                        e
+                    );
+                    None
+                }
+            },
+            None => {
+                info!("Persistent state storage disabled via configuration");
+                None
+            }
+        };
+
+        let mut initial_alerts = Vec::new();
+        let mut restored_decisions = Vec::new();
+        if let Some(store) = &state_store {
+            match store.load_alerts() {
+                Ok(loaded) => {
+                    info!("Restored {} persisted alerts from state store", loaded.len());
+                    initial_alerts = loaded;
+                }
+                Err(e) => warn!("Failed to load persisted alerts: {}", e),
+            }
+            match store.load_active_decisions(chrono::Utc::now()) {
+                Ok(loaded) => {
+                    info!(
+                        "Restored {} active decisions from state store",
+                        loaded.len()
+                    );
+                    restored_decisions = loaded;
+                }
+                Err(e) => warn!("Failed to load persisted decisions: {}", e),
+            }
+        }
+        let alerts = Arc::new(RwLock::new(initial_alerts));
 
         // Create detection engine
         let detection_config = EngineConfig {
@@ -217,7 +300,15 @@ impl Daemon {
             config.enforcement.clone(),
             Arc::new(tokio::sync::Mutex::new(enforcement_rx)),
         )
-        .await?;
+        .await?
+        .with_state_store(state_store.clone());
+
+        if !restored_decisions.is_empty() {
+            let shared = enforcement_manager.active_decisions();
+            for d in &restored_decisions {
+                shared.insert(d.id, d.clone());
+            }
+        }
 
         // Create eBPF manager if enabled
         #[cfg(feature = "ebpf")]
@@ -324,6 +415,7 @@ impl Daemon {
                 metrics_handle: metrics_server.as_ref().map(|m| m.handle()),
                 #[cfg(feature = "p2p")]
                 p2p_manager: p2p_manager.clone(),
+                state_store: state_store.clone(),
             };
             Some(ApiServer::new(api_state).await?)
         } else {
@@ -351,6 +443,8 @@ impl Daemon {
             enforcement_tx,
             ebpf_tx,
             alerts,
+            state_store,
+            restored_decisions,
             shutdown_tx,
         })
     }
@@ -410,18 +504,30 @@ impl Daemon {
             });
         }
 
-        // Wire alert stream -> shared alert store exposed via API/UI
+        // Wire alert stream -> shared alert store & persistent redb storage
         if let Some(mut alert_rx) = self.alert_rx.take() {
             let alerts = self.alerts.clone();
+            let state_store = self.state_store.clone();
+            let max_alerts = self
+                .config
+                .storage
+                .as_ref()
+                .map(|s| s.max_alerts.max(1))
+                .unwrap_or(5000);
             let mut shutdown_rx = self.shutdown_tx.subscribe();
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         Some(alert) = alert_rx.recv() => {
+                            if let Some(store) = &state_store {
+                                if let Err(e) = store.save_alert(&alert) {
+                                    warn!("Failed to persist alert {}: {}", alert.id, e);
+                                }
+                            }
                             let mut guard = alerts.write().await;
                             guard.push(alert);
-                            if guard.len() > 5000 {
-                                let overflow = guard.len() - 5000;
+                            if guard.len() > max_alerts {
+                                let overflow = guard.len() - max_alerts;
                                 guard.drain(0..overflow);
                             }
                         }
@@ -434,6 +540,7 @@ impl Daemon {
         // Wire central decision stream -> shared store, enforcement, eBPF, and P2P
         if let Some(mut decision_rx) = self.decision_rx.take() {
             let shared_decisions = self.enforcement_manager.active_decisions();
+            let state_store = self.state_store.clone();
             let enforcement_tx = self.enforcement_tx.clone();
             let ebpf_tx = self.ebpf_tx.clone();
             #[cfg(feature = "p2p")]
@@ -445,6 +552,11 @@ impl Daemon {
                         Some(decision) = decision_rx.recv() => {
                             if !matches!(decision.action, DecisionAction::Allow) {
                                 shared_decisions.insert(decision.id, decision.clone());
+                                if let Some(store) = &state_store {
+                                    if let Err(e) = store.save_decision(&decision) {
+                                        warn!("Failed to persist decision {}: {}", decision.id, e);
+                                    }
+                                }
                             }
                             let _ = enforcement_tx.send(decision.clone()).await;
                             if let Some(tx) = &ebpf_tx {
@@ -473,6 +585,24 @@ impl Daemon {
         #[cfg(feature = "ebpf")]
         if let Some(ebpf) = &mut self.ebpf_manager {
             ebpf.start().await?;
+        }
+
+        // Re-apply restored active blocking decisions into firewall/eBPF backends without P2P rebroadcast
+        if !self.restored_decisions.is_empty() {
+            let to_replay = std::mem::take(&mut self.restored_decisions);
+            let mut reapplied = 0usize;
+            for decision in to_replay {
+                if !matches!(decision.action, DecisionAction::Alert | DecisionAction::Allow) {
+                    let _ = self.enforcement_tx.send(decision.clone()).await;
+                    if let Some(tx) = &self.ebpf_tx {
+                        let _ = tx.send(decision).await;
+                    }
+                    reapplied += 1;
+                }
+            }
+            if reapplied > 0 {
+                info!("Re-applied {} persisted active firewall decisions", reapplied);
+            }
         }
 
         #[cfg(feature = "p2p")]

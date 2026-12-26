@@ -7,6 +7,7 @@ pub mod enforcement;
 pub mod api;
 pub mod metrics;
 pub mod rules;
+pub mod storage;
 pub mod waf;
 pub mod threat_feeds;
 

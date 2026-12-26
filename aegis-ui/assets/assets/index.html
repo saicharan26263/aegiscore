@@ -3,7 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0d1117">
     <title>AegisCore Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="/ui/logo.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="/ui/favicon-32.png">
+    <link rel="alternate icon" href="/favicon.ico">
+    <link rel="apple-touch-icon" sizes="180x180" href="/ui/apple-touch-icon.png">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         :root {
@@ -55,16 +60,13 @@
             height: 64px;
         }
         .logo {
-            width: 34px;
-            height: 34px;
-            background: linear-gradient(135deg, var(--accent), #a371f7);
-            border-radius: 8px;
+            width: 36px;
+            height: 36px;
+            border-radius: 9px;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-weight: 800;
-            font-size: 15px;
-            color: #0d1117;
+            overflow: hidden;
             flex-shrink: 0;
         }
         .sidebar-title { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
@@ -345,6 +347,49 @@
             max-width: 480px;
             box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
         }
+        .modal.modal-wide {
+            max-width: 740px;
+            max-height: 88vh;
+            overflow-y: auto;
+        }
+        .forensics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+        .forensics-kv {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+        }
+        .forensics-k {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: var(--text-secondary);
+            margin-bottom: 4px;
+        }
+        .forensics-v { font-size: 13px; color: var(--text-primary); word-break: break-word; }
+        .forensics-samples {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 14px;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+        .forensics-sample-item {
+            font-family: 'SF Mono', 'Fira Code', ui-monospace, monospace;
+            font-size: 12px;
+            padding: 4px 0;
+            border-bottom: 1px solid rgba(48, 54, 61, 0.5);
+            word-break: break-all;
+        }
+        .forensics-sample-item:last-child { border-bottom: none; }
+        .sub-meta { font-size: 11px; color: var(--text-secondary); margin-top: 3px; }
         .modal-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
         .form-group { margin-bottom: 14px; }
         .form-label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--text-primary); }
@@ -435,7 +480,9 @@
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
-            <div class="logo">A</div>
+            <div class="logo">
+                <img src="/ui/logo.svg" alt="AegisCore" width="36" height="36" style="display:block;width:100%;height:100%;">
+            </div>
             <div>
                 <div class="sidebar-title">AegisCore</div>
                 <div class="sidebar-sub" id="daemonVersionLabel">IDS · IPS · WAF · EDR</div>
@@ -603,7 +650,9 @@
                             <th>Category</th>
                             <th>Severity</th>
                             <th>Source IP</th>
+                            <th>Site / Target</th>
                             <th>Message</th>
+                            <th></th>
                         </tr>
                     </thead>
                     <tbody id="recentAlertsBody"></tbody>
@@ -679,7 +728,9 @@
                             <th>Category</th>
                             <th>Severity</th>
                             <th>Source IP</th>
+                            <th>Site / Target</th>
                             <th>Message</th>
+                            <th></th>
                         </tr>
                     </thead>
                     <tbody id="alertsBody"></tbody>
@@ -840,6 +891,28 @@
     </div>
 </div>
 
+<!-- Forensics Detail Modal -->
+<div class="modal-overlay" id="forensicsModal">
+    <div class="modal modal-wide">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px;">
+            <div>
+                <h3 class="modal-title" id="forensicsTitle" style="margin-bottom:4px;">Attack Forensics</h3>
+                <div class="muted" id="forensicsSubtitle" style="font-size:12px;"></div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="closeForensicsBtn">Close</button>
+        </div>
+        <div class="forensics-grid" id="forensicsGrid"></div>
+        <div id="forensicsSamplesSection" style="display:none;">
+            <div class="form-label" style="margin-bottom:6px;">Sample Requests / Targeted Events</div>
+            <div class="forensics-samples" id="forensicsSamples"></div>
+        </div>
+        <div id="forensicsMetaSection" style="display:none;">
+            <div class="form-label" style="margin-bottom:6px;">Additional Metadata</div>
+            <div class="forensics-samples" id="forensicsMeta"></div>
+        </div>
+    </div>
+</div>
+
 <div class="toast-container" id="toastContainer"></div>
 
 <script>
@@ -903,11 +976,127 @@
         return d.toLocaleString();
     }
 
-    function formatExpiry(iso) {
-        if (!iso) return 'Permanent';
+    function formatExpiry(iso, action) {
+        if (!iso) {
+            return String(action || '').toLowerCase() === 'alert' ? 'No Block' : 'Permanent';
+        }
         const d = new Date(iso);
         if (Number.isNaN(d.getTime())) return String(iso);
         return d.toLocaleString();
+    }
+
+    function parseForensics(item) {
+        const meta = (item && item.metadata) ? item.metadata : {};
+        let parsed = {};
+        if (meta.forensics_json) {
+            try { parsed = JSON.parse(meta.forensics_json); } catch (_) {}
+        }
+        let samples = Array.isArray(parsed.sample_requests) ? parsed.sample_requests : [];
+        if (samples.length === 0 && meta.sample_requests) {
+            try {
+                const raw = JSON.parse(meta.sample_requests);
+                if (Array.isArray(raw)) samples = raw;
+            } catch (_) {
+                samples = [meta.sample_requests];
+            }
+        }
+        if (samples.length === 0 && meta.last_sample) {
+            samples = [meta.last_sample];
+        }
+        return {
+            site: meta.site || '',
+            logPath: meta.log_path || meta.path || '',
+            statusCodes: meta.status_codes || '',
+            users: meta.users || '',
+            samples: samples,
+            eventCount: parsed.event_count || null,
+            meta: meta,
+        };
+    }
+
+    function siteCellHtml(meta) {
+        const m = meta || {};
+        const site = m.site || m.path || '';
+        const hint = m.status_codes || m.users || '';
+        let html = site ? '<span class="badge badge-info">' + esc(site) + '</span>' : '<span class="muted">-</span>';
+        if (hint) {
+            html += '<div class="sub-meta">' + esc(hint) + '</div>';
+        }
+        return html;
+    }
+
+    function openForensicsModal(kind, id) {
+        let item = null;
+        let linkedAlert = null;
+        if (kind === 'alert') {
+            item = state.alerts.find((a) => String(a.id) === String(id));
+        } else {
+            item = state.decisions.find((d) => String(d.id) === String(id));
+            if (item && item.alert_id) {
+                linkedAlert = state.alerts.find((a) => String(a.id) === String(item.alert_id)) || null;
+            }
+        }
+        if (!item) return;
+
+        const mergedMeta = Object.assign(
+            {},
+            linkedAlert && linkedAlert.metadata ? linkedAlert.metadata : {},
+            item.metadata || {}
+        );
+        const f = parseForensics({ metadata: mergedMeta });
+        const title = kind === 'alert'
+            ? (item.rule_name || item.rule_id || 'Security Alert')
+            : ('Decision · ' + formatTarget(item.target));
+        const subtitle = kind === 'alert'
+            ? (formatDate(item.timestamp) + ' · IP: ' + (item.source_ip || '-') + ' · ' + (item.message || ''))
+            : (formatDate(item.created_at) + ' · Rule: ' + (item.rule_id || '-') + ' · ' + (item.reason || ''));
+
+        $('forensicsTitle').textContent = title;
+        $('forensicsSubtitle').textContent = subtitle;
+
+        const cards = [
+            { k: 'Website / Service', v: f.site || '-' },
+            { k: 'Log / File Source', v: f.logPath || '-' },
+            { k: 'HTTP Status Codes', v: f.statusCodes || '-' },
+            { k: 'Targeted Users', v: f.users || '-' },
+        ];
+        if (f.eventCount) cards.push({ k: 'Matched Events', v: String(f.eventCount) });
+        if (kind === 'decision') {
+            cards.push({ k: 'Action / Expires', v: String(item.action || '-') + ' (' + formatExpiry(item.expires_at, item.action) + ')' });
+        } else if (item.decision_id) {
+            cards.push({ k: 'Linked Decision', v: String(item.decision_id).slice(0, 8) });
+        }
+
+        $('forensicsGrid').innerHTML = cards.map((c) =>
+            '<div class="forensics-kv"><div class="forensics-k">' + esc(c.k) + '</div><div class="forensics-v">' + esc(c.v) + '</div></div>'
+        ).join('');
+
+        if (f.samples.length > 0) {
+            $('forensicsSamples').innerHTML = f.samples.map((s) =>
+                '<div class="forensics-sample-item">' + esc(s) + '</div>'
+            ).join('');
+            $('forensicsSamplesSection').style.display = 'block';
+        } else {
+            $('forensicsSamplesSection').style.display = 'none';
+        }
+
+        const extraKeys = Object.entries(mergedMeta).filter(([k]) =>
+            !['site', 'log_path', 'status_codes', 'users', 'sample_requests', 'last_sample', 'forensics_json'].includes(k)
+        );
+        if (extraKeys.length > 0) {
+            $('forensicsMeta').innerHTML = extraKeys.map(([k, v]) =>
+                '<div class="forensics-sample-item"><strong>' + esc(k) + ':</strong> ' + esc(v) + '</div>'
+            ).join('');
+            $('forensicsMetaSection').style.display = 'block';
+        } else {
+            $('forensicsMetaSection').style.display = 'none';
+        }
+
+        $('forensicsModal').classList.add('open');
+    }
+
+    function closeForensicsModal() {
+        $('forensicsModal').classList.remove('open');
     }
 
     function formatUptime(secs) {
@@ -1127,13 +1316,14 @@
         }
         tbody.innerHTML = items.map((d) => {
             const target = formatTarget(d.target);
+            const meta = d.metadata || {};
             return '<tr>' +
                 '<td><span class="ip-address">' + esc(target) + '</span></td>' +
                 '<td><span class="badge ' + actionBadgeClass(d.action) + '">' + esc(d.action) + '</span></td>' +
-                '<td><code>' + esc(d.rule_id || '-') + '</code></td>' +
+                '<td><code>' + esc(d.rule_id || '-') + '</code>' + (meta.site ? '<div class="sub-meta">' + esc(meta.site) + '</div>' : '') + '</td>' +
                 '<td>' + esc(d.reason || '-') + '</td>' +
                 '<td><span class="badge badge-neutral">' + esc(d.source || '-') + '</span></td>' +
-                '<td>' + esc(formatExpiry(d.expires_at)) + '</td>' +
+                '<td>' + esc(formatExpiry(d.expires_at, d.action)) + '</td>' +
                 '<td><button class="action-btn danger" data-remove-id="' + esc(d.id) + '" title="Remove decision">Unblock</button></td>' +
                 '</tr>';
         }).join('');
@@ -1143,7 +1333,7 @@
         const tbody = $('recentAlertsBody');
         const items = state.alerts.slice(0, 5);
         if (items.length === 0) {
-            tbody.innerHTML = emptyRowHtml(6, 'No security alerts triggered yet');
+            tbody.innerHTML = emptyRowHtml(8, 'No security alerts triggered yet');
             return;
         }
         tbody.innerHTML = items.map((a) => '<tr>' +
@@ -1152,7 +1342,9 @@
             '<td><span class="badge badge-neutral">' + esc(humanCategory(a.category)) + '</span></td>' +
             '<td><span class="badge ' + severityBadgeClass(a.severity) + '">' + esc(a.severity) + '</span></td>' +
             '<td><span class="ip-address">' + esc(a.source_ip || '-') + '</span></td>' +
+            '<td>' + siteCellHtml(a.metadata) + '</td>' +
             '<td>' + esc(a.message || '-') + '</td>' +
+            '<td><button class="action-btn" data-inspect-alert="' + esc(a.id) + '">Details</button></td>' +
             '</tr>').join('');
     }
 
@@ -1165,9 +1357,11 @@
             if (actionFilter && String(d.action || '').toLowerCase() !== actionFilter) return false;
             if (!q) return true;
             const target = formatTarget(d.target).toLowerCase();
+            const metaStr = JSON.stringify(d.metadata || {}).toLowerCase();
             return target.includes(q) ||
                 String(d.reason || '').toLowerCase().includes(q) ||
                 String(d.rule_id || '').toLowerCase().includes(q) ||
+                metaStr.includes(q) ||
                 String(d.id || '').toLowerCase().includes(q);
         });
 
@@ -1178,21 +1372,28 @@
 
         tbody.innerHTML = filtered.map((d) => {
             const target = formatTarget(d.target);
-            const enforcedBadge = d.enforced
-                ? '<span class="badge badge-success">Enforced</span>'
-                : '<span class="badge badge-neutral">Pending</span>';
+            const meta = d.metadata || {};
+            const isAlertOnly = String(d.action || '').toLowerCase() === 'alert' && !d.expires_at;
+            const enforcedBadge = isAlertOnly
+                ? '<span class="badge badge-info">Audit Only</span>'
+                : (d.enforced
+                    ? '<span class="badge badge-success">Enforced</span>'
+                    : '<span class="badge badge-neutral">Pending</span>');
             return '<tr>' +
                 '<td><code>' + esc(String(d.id || '').slice(0, 8)) + '</code></td>' +
                 '<td><span class="ip-address">' + esc(target) + '</span></td>' +
                 '<td><span class="badge ' + actionBadgeClass(d.action) + '">' + esc(d.action) + '</span></td>' +
                 '<td>' + esc(d.scope || '-') + '</td>' +
-                '<td><code>' + esc(d.rule_id || '-') + '</code></td>' +
+                '<td><code>' + esc(d.rule_id || '-') + '</code>' + (meta.site ? '<div class="sub-meta">' + esc(meta.site) + '</div>' : '') + '</td>' +
                 '<td>' + esc(d.reason || '-') + '</td>' +
                 '<td><span class="badge badge-neutral">' + esc(d.source || '-') + '</span></td>' +
                 '<td>' + enforcedBadge + '</td>' +
                 '<td>' + esc(formatDate(d.created_at)) + '</td>' +
-                '<td>' + esc(formatExpiry(d.expires_at)) + '</td>' +
-                '<td><button class="action-btn danger" data-remove-id="' + esc(d.id) + '">Unblock</button></td>' +
+                '<td>' + esc(formatExpiry(d.expires_at, d.action)) + '</td>' +
+                '<td style="white-space:nowrap;">' +
+                    '<button class="action-btn" style="margin-right:4px;" data-inspect-decision="' + esc(d.id) + '">Details</button>' +
+                    '<button class="action-btn danger" data-remove-id="' + esc(d.id) + '">Unblock</button>' +
+                '</td>' +
                 '</tr>';
         }).join('');
     }
@@ -1205,15 +1406,17 @@
         const filtered = state.alerts.filter((a) => {
             if (sevFilter && String(a.severity || '').toLowerCase() !== sevFilter) return false;
             if (!q) return true;
+            const metaStr = JSON.stringify(a.metadata || {}).toLowerCase();
             return String(a.rule_name || '').toLowerCase().includes(q) ||
                 String(a.rule_id || '').toLowerCase().includes(q) ||
                 String(a.source_ip || '').toLowerCase().includes(q) ||
                 String(a.category || '').toLowerCase().includes(q) ||
+                metaStr.includes(q) ||
                 String(a.message || '').toLowerCase().includes(q);
         });
 
         if (filtered.length === 0) {
-            tbody.innerHTML = emptyRowHtml(6, state.alerts.length === 0 ? 'No alerts recorded yet' : 'No alerts match your filter');
+            tbody.innerHTML = emptyRowHtml(8, state.alerts.length === 0 ? 'No alerts recorded yet' : 'No alerts match your filter');
             return;
         }
 
@@ -1223,7 +1426,9 @@
             '<td><span class="badge badge-neutral">' + esc(humanCategory(a.category)) + '</span></td>' +
             '<td><span class="badge ' + severityBadgeClass(a.severity) + '">' + esc(a.severity) + '</span></td>' +
             '<td><span class="ip-address">' + esc(a.source_ip || '-') + '</span></td>' +
+            '<td>' + siteCellHtml(a.metadata) + '</td>' +
             '<td>' + esc(a.message || '-') + '</td>' +
+            '<td><button class="action-btn" data-inspect-alert="' + esc(a.id) + '">Details</button></td>' +
             '</tr>').join('');
     }
 
@@ -1597,6 +1802,10 @@
         $('decisionModal').addEventListener('click', (e) => {
             if (e.target === $('decisionModal')) closeModal();
         });
+        $('closeForensicsBtn').addEventListener('click', closeForensicsModal);
+        $('forensicsModal').addEventListener('click', (e) => {
+            if (e.target === $('forensicsModal')) closeForensicsModal();
+        });
 
         $('modalTargetType').addEventListener('change', (e) => {
             const isCidr = e.target.value === 'Cidr';
@@ -1657,6 +1866,16 @@
             const btn = e.target.closest('[data-remove-id]');
             if (btn) {
                 removeDecision(btn.getAttribute('data-remove-id'));
+                return;
+            }
+            const alertBtn = e.target.closest('[data-inspect-alert]');
+            if (alertBtn) {
+                openForensicsModal('alert', alertBtn.getAttribute('data-inspect-alert'));
+                return;
+            }
+            const decBtn = e.target.closest('[data-inspect-decision]');
+            if (decBtn) {
+                openForensicsModal('decision', decBtn.getAttribute('data-inspect-decision'));
             }
         });
 
